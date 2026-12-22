@@ -482,7 +482,52 @@ $form.AutoScaleMode = [System.Windows.Forms.AutoScaleMode]::None
 $form.StartPosition = 'CenterScreen'
 $form.FormBorderStyle = 'Sizable'
 $form.MaximizeBox = $false
-$form.BackColor = [System.Drawing.Color]::FromArgb(248, 249, 251)
+# ---------------------------------------------------------------
+# 主题配色：浅色（原版）/ 深色 两套，由「深色主题」复选框切换
+# ---------------------------------------------------------------
+$script:themePalettes = @{
+    light = @{
+        Bg = [System.Drawing.Color]::FromArgb(248, 249, 251)
+        Panel = [System.Drawing.Color]::White
+        Text = [System.Drawing.Color]::FromArgb(26, 26, 26)
+        Muted = [System.Drawing.Color]::DimGray
+        Crimson = [System.Drawing.Color]::Firebrick
+        Accent = [System.Drawing.Color]::FromArgb(196, 106, 0)
+        Green = [System.Drawing.Color]::FromArgb(21, 128, 61)
+        GameBg = [System.Drawing.Color]::FromArgb(255, 243, 232)
+        GameFg = [System.Drawing.Color]::FromArgb(26, 26, 26)
+        DockerBg = [System.Drawing.Color]::FromArgb(232, 245, 236)
+        DockerFg = [System.Drawing.Color]::FromArgb(26, 26, 26)
+        LogBg = [System.Drawing.Color]::White
+        LogFg = [System.Drawing.Color]::FromArgb(26, 26, 26)
+        TabMuted = [System.Drawing.Color]::DimGray
+        BtnBg = [System.Drawing.Color]::FromArgb(240, 240, 240)
+        BtnFg = [System.Drawing.Color]::FromArgb(26, 26, 26)
+    }
+    dark = @{
+        Bg = [System.Drawing.Color]::FromArgb(30, 31, 34)
+        Panel = [System.Drawing.Color]::FromArgb(44, 46, 50)
+        Text = [System.Drawing.Color]::FromArgb(232, 234, 237)
+        Muted = [System.Drawing.Color]::FromArgb(150, 156, 164)
+        Crimson = [System.Drawing.Color]::FromArgb(255, 110, 110)
+        Accent = [System.Drawing.Color]::FromArgb(240, 160, 75)
+        Green = [System.Drawing.Color]::FromArgb(123, 196, 127)
+        GameBg = [System.Drawing.Color]::FromArgb(74, 53, 32)
+        GameFg = [System.Drawing.Color]::FromArgb(255, 214, 168)
+        DockerBg = [System.Drawing.Color]::FromArgb(32, 58, 42)
+        DockerFg = [System.Drawing.Color]::FromArgb(187, 233, 198)
+        LogBg = [System.Drawing.Color]::FromArgb(21, 22, 24)
+        LogFg = [System.Drawing.Color]::FromArgb(214, 216, 220)
+        TabMuted = [System.Drawing.Color]::FromArgb(150, 156, 164)
+        BtnBg = [System.Drawing.Color]::FromArgb(58, 60, 66)
+        BtnFg = [System.Drawing.Color]::FromArgb(232, 234, 237)
+    }
+}
+$script:themeMode = 'light'
+$script:pal = $script:themePalettes.light
+
+$form.BackColor = $script:pal.Bg
+$form.ForeColor = $script:pal.Text
 
 # 统一尺寸单位：u = 当前字体行高（随系统 DPI 自动变化，所有间距都按它算）
 $u   = [int][Math]::Max(16, $form.Font.Height)
@@ -500,6 +545,14 @@ $form.MinimumSize = New-Object System.Drawing.Size([int]($formW * 0.70), [int]($
 # ---- 顶层选项卡：虚拟化切换 / ACE + CPU 检测 ----
 $tabs = New-Object System.Windows.Forms.TabControl
 $tabs.Dock = 'Fill'
+$tabs.DrawMode = [System.Windows.Forms.TabDrawMode]::OwnerDrawFixed
+$tabs.SizeMode = [System.Windows.Forms.TabSizeMode]::Fixed
+$tabW = 0
+foreach ($tt in @('虚拟化切换', 'ACE / CPU 检测')) {
+    $mw = [System.Windows.Forms.TextRenderer]::MeasureText($tt, $tabs.Font).Width
+    if ($mw -gt $tabW) { $tabW = $mw }
+}
+$tabs.ItemSize = New-Object System.Drawing.Size([int]($tabW + 2 * $pad), [int]($u * 1.9))
 
 $tabMain = New-Object System.Windows.Forms.TabPage
 $tabMain.Text = '虚拟化切换'
@@ -527,6 +580,50 @@ $tabs.Add_SelectedIndexChanged({
         Add-Log ('ACE / CPU 检测完成（' + [Math]::Round($swDiag.Elapsed.TotalSeconds, 1) + ' 秒）')
     }
 })
+
+# ---- 自绘 tab（浅色/深色都跟随调色板） ----
+$tabs.Add_DrawItem({
+    param($sender, $ev)
+    $g = $ev.Graphics
+    $idx = $ev.Index
+    if ($idx -lt 0 -or $idx -ge $tabs.TabPages.Count) { return }
+    $p = $script:pal
+    $selected = ($tabs.SelectedIndex -eq $idx)
+    $bgc = if ($selected) { $p.Panel } else { $p.Bg }
+    $fgc = if ($selected) { $p.Text } else { $p.TabMuted }
+    $br = New-Object System.Drawing.SolidBrush($bgc)
+    $g.FillRectangle($br, $ev.Bounds)
+    $br.Dispose()
+    if ($selected) {
+        $lineH = [Math]::Max(2, [int]($u * 0.14))
+        $lb = New-Object System.Drawing.SolidBrush($p.Text)
+        $g.FillRectangle($lb, $ev.Bounds.Left, $ev.Bounds.Bottom - $lineH, $ev.Bounds.Width, $lineH)
+        $lb.Dispose()
+    }
+    $sf = New-Object System.Drawing.StringFormat
+    $sf.Alignment = [System.Drawing.StringAlignment]::Center
+    $sf.LineAlignment = [System.Drawing.StringAlignment]::Center
+    $tb = New-Object System.Drawing.SolidBrush($fgc)
+    $rect = New-Object System.Drawing.RectangleF($ev.Bounds.Left, $ev.Bounds.Top, $ev.Bounds.Width, ($ev.Bounds.Height - 2))
+    $g.DrawString($tabs.TabPages[$idx].Text, $tabs.Font, $tb, $rect, $sf)
+    $tb.Dispose()
+})
+$tabs.Add_SelectedIndexChanged({ $tabs.Invalidate() })
+
+# OwnerDraw 只画 tab 本身；用同色图层盖住最后一个 tab 右侧的默认浅色条
+$tabStripCover = New-Object System.Windows.Forms.Panel
+$tabStripCover.BackColor = $script:pal.Bg
+$tabStripCover.TabStop = $false
+$form.Controls.Add($tabStripCover)
+$tabStripCover.BringToFront()
+
+function Update-TabStripCover {
+    $used = $tabs.ItemSize.Width * $tabs.TabPages.Count
+    $tabStripCover.Left = $tabs.Left + $used
+    $tabStripCover.Top = $tabs.Top
+    $tabStripCover.Height = $tabs.ItemSize.Height
+    $tabStripCover.Width = [Math]::Max(0, $tabs.Width - $used)
+}
 
 # ---- 根布局：6 行，最后一行（日志）自适应占满剩余空间 ----
 $root = New-Object System.Windows.Forms.TableLayoutPanel
@@ -595,7 +692,7 @@ $lblBcd.Margin = New-Object System.Windows.Forms.Padding(0)
 $panelLayout.Controls.Add($lblBcd, 0, 1)
 
 $lblRuntime = New-Object System.Windows.Forms.Label
-$lblRuntime.ForeColor = [System.Drawing.Color]::DimGray
+$lblRuntime.ForeColor = $script:pal.Muted
 $lblRuntime.AutoSize = $true
 $lblRuntime.MaximumSize = New-Object System.Drawing.Size([int]($formW - 4 * $pad), 0)
 $lblRuntime.Margin = New-Object System.Windows.Forms.Padding(0)
@@ -634,7 +731,7 @@ $btnRow.Controls.Add($btnDocker, 1, 0)
 $row4 = New-Object System.Windows.Forms.FlowLayoutPanel
 $row4.Dock = 'Fill'
 $row4.AutoSize = $true
-$row4.WrapContents = $false
+$row4.WrapContents = $true
 $row4.Margin = New-Object System.Windows.Forms.Padding(0, 0, 0, [int]($u * 0.4))
 $root.Controls.Add($row4, 0, 4)
 
@@ -643,6 +740,12 @@ $btnRefresh.Text = '刷新状态'
 $btnRefresh.AutoSize = $true
 $btnRefresh.Margin = New-Object System.Windows.Forms.Padding(0, 0, $pad, 0)
 $row4.Controls.Add($btnRefresh)
+
+$chkTheme = New-Object System.Windows.Forms.CheckBox
+$chkTheme.Text = '深色主题'
+$chkTheme.AutoSize = $true
+$chkTheme.Margin = New-Object System.Windows.Forms.Padding(0, [int]($u * 0.5), $pad, 0)
+$row4.Controls.Add($chkTheme)
 
 $lblNote = New-Object System.Windows.Forms.Label
 $lblNote.Text = ''
@@ -746,13 +849,13 @@ function Update-View {
 
     if ($null -eq $setting) {
         $lblState.Text = '当前：无法读取（需要管理员权限）'
-        $lblState.ForeColor = [System.Drawing.Color]::Firebrick
+        $lblState.ForeColor = $script:pal.Crimson
     } elseif ($setting -eq 'off') {
         $lblState.Text = '当前：虚拟化已关闭（三角洲模式）'
-        $lblState.ForeColor = [System.Drawing.Color]::FromArgb(196, 106, 0)
+        $lblState.ForeColor = $script:pal.Accent
     } else {
         $lblState.Text = '当前：虚拟化已开启（Docker 模式）'
-        $lblState.ForeColor = [System.Drawing.Color]::FromArgb(21, 128, 61)
+        $lblState.ForeColor = $script:pal.Green
     }
 
     $rawText = '?'
@@ -772,9 +875,9 @@ function Update-View {
     }
     if ($mismatch) {
         $lblRuntime.Text = $lblRuntime.Text + '   ← 需重启生效'
-        $lblRuntime.ForeColor = [System.Drawing.Color]::FromArgb(196, 106, 0)
+        $lblRuntime.ForeColor = $script:pal.Accent
     } else {
-        $lblRuntime.ForeColor = [System.Drawing.Color]::DimGray
+        $lblRuntime.ForeColor = $script:pal.Muted
     }
 
     $note = Read-StateNote
@@ -890,8 +993,98 @@ $btnAceGuide.Add_Click({
     }
 })
 
+# ---------------------------------------------------------------
+# 主题切换：浅色 / 深色（记住选择；首次按系统深浅色）
+# ---------------------------------------------------------------
+$ThemeFile = Join-Path $env:LOCALAPPDATA 'HyperV-Switch\theme.txt'
+$script:suppressThemeEvent = $false
+
+function Set-ChromeTheme {
+    param([string]$Mode)
+    try {
+        if (-not ('DarkChrome' -as [type])) {
+            Add-Type -TypeDefinition @'
+using System;
+using System.Runtime.InteropServices;
+public class DarkChrome {
+    [DllImport("dwmapi.dll")] public static extern int DwmSetWindowAttribute(IntPtr hwnd, int attr, ref int attrValue, int attrSize);
+    [DllImport("uxtheme.dll", CharSet=CharSet.Unicode)] public static extern int SetWindowTheme(IntPtr hWnd, string pszSubAppName, string pszSubIdList);
+    public static void DarkTitle(IntPtr h) { int v = 1; DwmSetWindowAttribute(h, 20, ref v, 4); }
+    public static void ResetTitle(IntPtr h) { int v = 0; DwmSetWindowAttribute(h, 20, ref v, 4); }
+    public static void DarkScroll(IntPtr h) { SetWindowTheme(h, "DarkMode_Explorer", null); }
+    public static void ResetScroll(IntPtr h) { SetWindowTheme(h, null, null); }
+}
+'@ -ErrorAction SilentlyContinue
+        }
+        if ($Mode -eq 'dark') {
+            [DarkChrome]::DarkTitle($form.Handle) | Out-Null
+            [DarkChrome]::DarkScroll($txtLog.Handle) | Out-Null
+        } else {
+            [DarkChrome]::ResetTitle($form.Handle) | Out-Null
+            [DarkChrome]::ResetScroll($txtLog.Handle) | Out-Null
+        }
+    } catch { }
+}
+
+function Set-Theme {
+    param([string]$Mode)
+
+    if ($Mode -ne 'dark') { $Mode = 'light' }
+    $script:themeMode = $Mode
+    $p = $script:themePalettes[$Mode]
+    $script:pal = $p
+
+    $form.BackColor = $p.Bg
+    $form.ForeColor = $p.Text
+    $tabMain.BackColor = $p.Bg
+    $tabDiag.BackColor = $p.Bg
+    $tabStripCover.BackColor = $p.Bg
+
+    $lblSub.ForeColor = $p.Muted
+    $panel.BackColor = $p.Panel
+    $lblBcd.ForeColor = $p.Muted
+    $lblRuntime.ForeColor = $p.Muted
+    $lblNote.ForeColor = $p.Muted
+    $lblDiagHint.ForeColor = $p.Muted
+
+    $txtLog.BackColor = $p.LogBg
+    $txtLog.ForeColor = $p.LogFg
+
+    $btnGame.BackColor = $p.GameBg
+    $btnGame.ForeColor = $p.GameFg
+    $btnDocker.BackColor = $p.DockerBg
+    $btnDocker.ForeColor = $p.DockerFg
+
+    foreach ($b in @($btnRefresh, $btnDiagRefresh, $btnAceGuide, $btnOpenAce)) {
+        $b.FlatStyle = [System.Windows.Forms.FlatStyle]::Flat
+        $b.BackColor = $p.BtnBg
+        $b.ForeColor = $p.BtnFg
+        $b.FlatAppearance.BorderColor = $p.Muted
+    }
+
+    $chkTheme.ForeColor = $p.Text
+
+    $script:suppressThemeEvent = $true
+    $chkTheme.Checked = ($Mode -eq 'dark')
+    $script:suppressThemeEvent = $false
+
+    Set-ChromeTheme -Mode $Mode
+
+    $tabs.Invalidate()
+}
+
+$chkTheme.Add_CheckedChanged({
+    if ($script:suppressThemeEvent) { return }
+    $mode = if ($chkTheme.Checked) { 'dark' } else { 'light' }
+    Set-Theme -Mode $mode
+    Update-View
+    try { [System.IO.File]::WriteAllText($ThemeFile, $mode) } catch { }
+    Add-Log ('已切换为' + $(if ($mode -eq 'dark') { '深色' } else { '浅色' }) + '主题')
+})
+
 # 窗口缩放时重新计算换行宽度，保证文字始终完整可见
 $form.Add_Resize({
+    Update-TabStripCover
     $wAvail = [int][Math]::Max(160, $form.ClientSize.Width - 4 * $pad)
     $sz = New-Object System.Drawing.Size($wAvail, 0)
     $lblSub.MaximumSize = $sz
@@ -902,6 +1095,19 @@ $form.Add_Resize({
 })
 
 $form.Add_Shown({
+    # 主题：优先上次选择，没有记录则跟随系统深浅色
+    $tmode = ''
+    try { if (Test-Path -LiteralPath $ThemeFile) { $tmode = (Get-Content -LiteralPath $ThemeFile -Raw).Trim() } } catch { }
+    if ($tmode -ne 'dark' -and $tmode -ne 'light') {
+        $tmode = 'light'
+        try {
+            $persTh = Get-ItemProperty -LiteralPath 'HKCU:\Software\Microsoft\Windows\CurrentVersion\Themes\Personalize' -ErrorAction SilentlyContinue
+            if ($persTh -and $null -ne $persTh.AppsUseLightTheme -and [int]$persTh.AppsUseLightTheme -eq 0) { $tmode = 'dark' }
+        } catch { }
+    }
+    Set-Theme -Mode $tmode
+    Update-TabStripCover
+
     Add-Log '工具已启动（管理员权限）。'
     $s = Get-HvSetting
     $shown = '(未设置/默认 auto)'

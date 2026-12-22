@@ -20,8 +20,8 @@ Windows 的 BCD 里有一个 `hypervisorlaunchtype` 设置，但两个需求正�
 
 | 文件 | 大小 | 说明 |
 | --- | --- | --- |
-| **[HyperV-Switch.exe](https://github.com/SAOFrsm/HyperV-Switch/releases/latest/download/HyperV-Switch.exe)** | 88.5 KB | 推荐，双击就用（会弹 UAC） |
-| **[HyperV-Switch-Single.cmd](https://github.com/SAOFrsm/HyperV-Switch/releases/latest/download/HyperV-Switch-Single.cmd)** | 57.0 KB | 单文件脚本版，效果相同 |
+| **[HyperV-Switch.exe](https://github.com/SAOFrsm/HyperV-Switch/releases/latest/download/HyperV-Switch.exe)** | 97.0 KB | 推荐，双击就用（会弹 UAC） |
+| **[HyperV-Switch-Single.cmd](https://github.com/SAOFrsm/HyperV-Switch/releases/latest/download/HyperV-Switch-Single.cmd)** | 68.4 KB | 单文件脚本版，效果相同 |
 
 也可以直接在本页点 [HyperV-Switch.exe](HyperV-Switch.exe) 后按 **Download raw file** 下载。
 
@@ -37,6 +37,15 @@ Windows 的 BCD 里有一个 `hypervisorlaunchtype` 设置，但两个需求正�
 切换后**必须重启**才生效。
 
 ![screenshot](docs/screenshot.png)
+
+### v1.4.0：浅色 / 深色主题切换
+
+- 「刷新状态」旁边多了一个 **「深色主题」复选框**，勾选立即切深色，取消回浅色
+- 选择会记住（`%LOCALAPPDATA%\HyperV-Switch\theme.txt`）；**首次（没有记录时）跟随 Windows 的浅色 / 深色设置**
+- 深色配色：底色 `#1e1f22`、面板 `#2c2e32`、文字 `#e8eaed`、橙 `#f0a04b`、绿 `#7bc47f`；还有深色标题栏和深色滚动条
+- 自绘 tab、按钮、状态提示都会跟着当前主题换色
+
+![深色主题](docs/screenshot-dark.png)
 
 ### v1.3.0：主题回退 + 性能优化
 
@@ -139,15 +148,15 @@ powershell -ExecutionPolicy Bypass -File src\build.ps1
 
 输出 `HyperV-Switch.exe` 与 `HyperV-Switch-Single.cmd`，不需要装 Visual Studio。
 
-## SHA-256（v1.3.0）
+## SHA-256（v1.4.0）
 
 ```
-EE0B3E2725FF412E8550FED16D5D373E0D199580165BA6F54B107B5AC54BB433  HyperV-Switch.exe
-33524F8D6B6A4543EEFFCBBBF80F000A76601B3836EDE8691DA47EBA589ACE96  HyperV-Switch-Single.cmd
-B183168A1CE440A987B453AD1C72F4F0D530E4A669E3F837CF7C19620B733156  src/HyperV-Switch.ps1
+1355892DCC049D3C2AD7E69A7D458B8785198C46020A606DED12DCB685E6C88A  HyperV-Switch.exe
+5D712853764E770C6B0A046880C239B27730C3B05CE2332951E4590372333BBE  HyperV-Switch-Single.cmd
+19F47F033C88212EA96A4E032ED3A9D4FBC14CD3F96C131466AC20BFD15D2EB0  src/HyperV-Switch.ps1
 ```
 
-> 以上是 v1.3.0 Release 附件的哈希。自行运行 `src/build.ps1` 重新编译出来的 exe 会因 PE 时间戳不同而哈希不同，属于正常现象；内嵌的脚本载荷应与 `src/HyperV-Switch.ps1` 一致。
+> 以上是 v1.4.0 Release 附件的哈希。自行运行 `src/build.ps1` 重新编译出来的 exe 会因 PE 时间戳不同而哈希不同，属于正常现象；内嵌的脚本载荷应与 `src/HyperV-Switch.ps1` 一致。
 
 ## License
 
