@@ -9,8 +9,8 @@ using System.Windows.Forms;
 [assembly: AssemblyDescription("hypervisorlaunchtype switcher: Delta Force / Docker Desktop")]
 [assembly: AssemblyProduct("HyperV-Switch")]
 [assembly: AssemblyCompany("")]
-[assembly: AssemblyVersion("1.2.0.0")]
-[assembly: AssemblyFileVersion("1.2.0.0")]
+[assembly: AssemblyVersion("1.2.1.0")]
+[assembly: AssemblyFileVersion("1.2.1.0")]
 
 static class Program
 {

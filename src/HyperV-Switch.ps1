@@ -999,7 +999,8 @@ public class RhineDark {
         $tmDark = New-Object System.Windows.Forms.Timer
         $tmDark.Interval = 800
         $tmDark.Add_Tick({
-            $tmDark.Stop()
+            param($snd, $evt)
+            try { $snd.Stop() } catch { }
             try {
                 [RhineDark]::DarkScroll($txtLog.Handle) | Out-Null
                 $txtLog.Invalidate()
@@ -1023,6 +1024,27 @@ public class ConsoleHider {
     }
     $hWnd = [ConsoleHider]::GetConsoleWindow()
     if ($hWnd -ne [IntPtr]::Zero) { [ConsoleHider]::ShowWindow($hWnd, 0) | Out-Null }
+} catch { }
+
+# ---- 全局未处理异常记录：写到 %LOCALAPPDATA%\HyperV-Switch\error.log（含堆栈） ----
+try {
+    [System.Windows.Forms.Application]::SetUnhandledExceptionMode([System.Windows.Forms.UnhandledExceptionMode]::CatchException)
+    [System.Windows.Forms.Application]::add_ThreadException({
+        param($snd, $e)
+        $errLog = Join-Path $env:LOCALAPPDATA 'HyperV-Switch\error.log'
+        try {
+            $dir = Split-Path -Parent $errLog
+            if (-not (Test-Path -LiteralPath $dir)) { New-Item -ItemType Directory -Path $dir -Force | Out-Null }
+            $entry = ('[' + (Get-Date -Format 'yyyy-MM-dd HH:mm:ss') + '] ' + $e.Exception.ToString() + [Environment]::NewLine)
+            [System.IO.File]::AppendAllText($errLog, $entry, (New-Object System.Text.UTF8Encoding($true)))
+        } catch { }
+        try {
+            [System.Windows.Forms.MessageBox]::Show(
+                ('出现内部错误：' + $e.Exception.Message + [Environment]::NewLine + [Environment]::NewLine +
+                 '详细信息已写入：' + $errLog + [Environment]::NewLine + '请把这个文件发给开发者。'),
+                'HyperV-Switch 错误', 'OK', 'Error') | Out-Null
+        } catch { }
+    })
 } catch { }
 
 [void]$form.ShowDialog()

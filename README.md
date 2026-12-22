@@ -20,8 +20,8 @@ Windows 的 BCD 里有一个 `hypervisorlaunchtype` 设置，但两个需求正�
 
 | 文件 | 大小 | 说明 |
 | --- | --- | --- |
-| **[HyperV-Switch.exe](https://github.com/SAOFrsm/HyperV-Switch/releases/latest/download/HyperV-Switch.exe)** | 90 KB | 推荐，双击就用（会弹 UAC） |
-| **[HyperV-Switch-Single.cmd](https://github.com/SAOFrsm/HyperV-Switch/releases/latest/download/HyperV-Switch-Single.cmd)** | 59.1 KB | 单文件脚本版，效果相同 |
+| **[HyperV-Switch.exe](https://github.com/SAOFrsm/HyperV-Switch/releases/latest/download/HyperV-Switch.exe)** | 91.5 KB | 推荐，双击就用（会弹 UAC） |
+| **[HyperV-Switch-Single.cmd](https://github.com/SAOFrsm/HyperV-Switch/releases/latest/download/HyperV-Switch-Single.cmd)** | 60.8 KB | 单文件脚本版，效果相同 |
 
 也可以直接在本页点 [HyperV-Switch.exe](HyperV-Switch.exe) 后按 **Download raw file** 下载。
 
@@ -103,6 +103,7 @@ bcdedit /set hypervisorlaunchtype auto    :: Docker 模式
    ```
 4. 个别杀毒软件对「内嵌 Base64 脚本」可能报可疑，源码全在 `src/` 可自行审计；也可以直接用 `src\HyperV-Switch.ps1` 的命令行模式。
 5. 仅支持 Windows 10/11（x64），需要 .NET Framework 4.8（Win10 1903+ 自带）。
+6. 如果出现内部错误，会写入 `%LOCALAPPDATA%\HyperV-Switch\error.log`（含堆栈），请把它反馈给作者。
 
 ## 命令行用法
 
@@ -135,15 +136,15 @@ powershell -ExecutionPolicy Bypass -File src\build.ps1
 
 输出 `HyperV-Switch.exe` 与 `HyperV-Switch-Single.cmd`，不需要装 Visual Studio。
 
-## SHA-256（v1.2.0）
+## SHA-256（v1.2.1）
 
 ```
-BA871667A327F4FD9CB09333E8291A2C46780041D10CE2AECCCA004BFCE8DEE6  HyperV-Switch.exe
-8ACB4618AFD2F757FCF37A1F5396367397F95E7823BCD4ED1FEDEE55F2B5729F  HyperV-Switch-Single.cmd
-74B3CB8B3234DD3CE0053353B7A0ABC15275470A1EE42B3FEA21A1BE53570A26  src/HyperV-Switch.ps1
+C6D34C045C1BBDCBEA4A3ED897C44DCFD31F6D5CF14B271D3A3B92E3569CF3B7  HyperV-Switch.exe
+D2B88E2105E5DDD144849C6DAD967FD55B6BEB972BAAE33A74D0F74D4FB6221F  HyperV-Switch-Single.cmd
+A5C5FABEAF3DEA846D8D302942049705D1B2B77A638AA7D5574C7971EB825440  src/HyperV-Switch.ps1
 ```
 
-> 以上是 v1.2.0 Release 附件的哈希。自行运行 `src/build.ps1` 重新编译出来的 exe 会因 PE 时间戳不同而哈希不同，属于正常现象；内嵌的脚本载荷应与 `src/HyperV-Switch.ps1` 一致。
+> 以上是 v1.2.1 Release 附件的哈希。自行运行 `src/build.ps1` 重新编译出来的 exe 会因 PE 时间戳不同而哈希不同，属于正常现象；内嵌的脚本载荷应与 `src/HyperV-Switch.ps1` 一致。
 
 ## License
 
