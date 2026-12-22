@@ -7,6 +7,11 @@
    * Docker Desktop (WSL2 后端) 要求 hypervisor 开启
    两者互斥，只能靠改 BCD 里的 hypervisorlaunchtype 并重启来切换。
 
+ v1.1.0 新增：
+   * 「ACE / CPU 检测」标签页：ACE 反作弊状态、CPU 虚拟化状态
+   * 「更新 ACE 指引」「打开 ACE 目录」按钮
+   * -Mode status 也会输出 ACE 与 CPU 虚拟化信息
+
  用法：
    [图形界面] 双击 HyperV-Switch.cmd（会自动请求管理员权限）
    [命令行]
@@ -147,6 +152,163 @@ function Invoke-Reboot {
 }
 
 # ---------------------------------------------------------------
+# 2.5  ACE 反作弊 / CPU 虚拟化 状态检测
+# ---------------------------------------------------------------
+function Get-AceInfo {
+    $info = [pscustomobject]@{
+        Installed  = $false
+        Dir        = ''
+        Version    = ''
+        Service    = ''
+        StartMode  = ''
+        Drivers    = @()
+        Processes  = @()
+        LastUpdate = $null
+    }
+
+    $pf86 = [Environment]::GetFolderPath('ProgramFilesX86')
+    if ($env:ProgramFiles) { $p = Join-Path $env:ProgramFiles 'AntiCheatExpert'; if (Test-Path -LiteralPath $p) { $info.Installed = $true; $info.Dir = $p } }
+    if (-not $info.Installed -and $pf86) { $p = Join-Path $pf86 'AntiCheatExpert'; if (Test-Path -LiteralPath $p) { $info.Installed = $true; $info.Dir = $p } }
+    if (-not $info.Installed) { return $info }
+
+    try {
+        $svcExe = Join-Path $info.Dir 'ACE-Service64.exe'
+        if (Test-Path -LiteralPath $svcExe) { $info.Version = (Get-Item -LiteralPath $svcExe).VersionInfo.FileVersion }
+    } catch { }
+
+    try {
+        $svc = Get-Service -Name 'AntiCheatExpert Service' -ErrorAction SilentlyContinue
+        if ($svc) { $info.Service = [string]$svc.Status }
+        $sc = Get-CimInstance -ClassName Win32_Service -Filter "Name='AntiCheatExpert Service'" -ErrorAction SilentlyContinue
+        if ($sc) { $info.StartMode = $sc.StartMode }
+    } catch { }
+
+    try {
+        $info.Drivers = @(Get-CimInstance -ClassName Win32_SystemDriver -ErrorAction SilentlyContinue | Where-Object { $_.Name -like 'ACE-*' } | ForEach-Object { [pscustomobject]@{ Name = $_.Name; State = [string]$_.State } })
+    } catch { }
+
+    try {
+        $info.Processes = @(Get-Process -ErrorAction SilentlyContinue | Where-Object { $_.ProcessName -match '^(ACE-|SGuard)' } | ForEach-Object { $_.ProcessName } | Sort-Object -Unique)
+    } catch { }
+
+    try {
+        $newest = Get-ChildItem -LiteralPath $info.Dir -Recurse -File -ErrorAction SilentlyContinue | Where-Object { $_.Extension -eq '.exe' -or $_.Extension -eq '.sys' } | Sort-Object LastWriteTime -Descending | Select-Object -First 1
+        if ($newest) { $info.LastUpdate = $newest.LastWriteTime }
+    } catch { }
+
+    return $info
+}
+
+function Format-AceReport {
+    param($ace)
+
+    $nl = [Environment]::NewLine
+    if (-not $ace.Installed) {
+        return ('ACE 反作弊：未检测到（未安装 / 已卸载）' + $nl + '若玩三角洲行动，启动游戏时 ACE 会自动下载安装。')
+    }
+
+    $lines = @()
+    $active = ($ace.Service -eq 'Running') -or ($ace.Processes.Count -gt 0)
+    if ($active) { $lines += 'ACE 反作弊：正在运行' } else { $lines += 'ACE 反作弊：未运行（不玩游戏时属正常）' }
+
+    $ver = $ace.Version
+    if ([string]::IsNullOrEmpty($ver)) { $ver = '未知' }
+    $lines += ('安装：' + $ace.Dir + '　·　版本 ' + $ver)
+
+    $svcText = $ace.Service
+    if ([string]::IsNullOrEmpty($svcText)) { $svcText = '未找到服务' }
+    if ($ace.StartMode) { $svcText = $svcText + '（启动方式 ' + $ace.StartMode + '）' }
+    $lines += ('服务 AntiCheatExpert Service：' + $svcText)
+
+    if ($ace.Drivers.Count -gt 0) {
+        $dtext = @()
+        foreach ($d in $ace.Drivers) {
+            $st = [string]$d.State
+            if ($st -eq 'Running') { $st = '运行中' } elseif ($st -eq 'Stopped') { $st = '已停止' }
+            $dtext += ($d.Name + ' ' + $st)
+        }
+        $lines += ('驱动：' + ($dtext -join ' · '))
+    } else {
+        $lines += '驱动：未检测到 ACE-* 驱动'
+    }
+
+    if ($ace.Processes.Count -gt 0) { $lines += ('进程：' + ($ace.Processes -join ', ')) } else { $lines += '进程：无 ACE / SGuard 进程' }
+
+    if ($ace.LastUpdate) { $lines += ('组件最近更新：' + $ace.LastUpdate.ToString('yyyy-MM-dd HH:mm')) }
+
+    return ($lines -join $nl)
+}
+
+function Get-CpuVirtInfo {
+    $cpu = Get-CimInstance -ClassName Win32_Processor -ErrorAction SilentlyContinue | Select-Object -First 1
+    $cs  = Get-CimInstance -ClassName Win32_ComputerSystem -ErrorAction SilentlyContinue
+
+    $features = [ordered]@{}
+    foreach ($n in @('VirtualMachinePlatform', 'HypervisorPlatform', 'Microsoft-Hyper-V-All')) {
+        $state = -1
+        try {
+            $ft = Get-CimInstance -ClassName Win32_OptionalFeature -Filter ("Name='" + $n + "'") -ErrorAction SilentlyContinue
+            if ($ft) { $state = [int]$ft.InstallState }
+        } catch { }
+        $features[$n] = $state
+    }
+
+    return [pscustomobject]@{
+        CpuName    = $(if ($cpu -and $cpu.Name) { $cpu.Name.Trim() } else { '未知' })
+        Vt         = $(if ($cpu) { $cpu.VirtualizationFirmwareEnabled } else { $null })
+        Slat       = $(if ($cpu) { $cpu.SecondLevelAddressTranslationExtensions } else { $null })
+        VmMon      = $(if ($cpu) { $cpu.VMMonitorModeExtensions } else { $null })
+        Hypervisor = $(if ($cs) { [bool]$cs.HypervisorPresent } else { $null })
+        Features   = $features
+    }
+}
+
+function Format-CpuReport {
+    param($c, $setting)
+
+    $nl = [Environment]::NewLine
+    $lines = @()
+    $lines += ('CPU：' + $c.CpuName)
+    $lines += ('Hypervisor（本次开机）：' + $(if ($c.Hypervisor) { '已加载' } else { '未加载' }))
+    if ($c.Hypervisor) {
+        $lines += '硬件虚拟化（VT-x / AMD-V）：已启用（hypervisor 正在运行）'
+        $lines += 'SLAT / VM Monitor Mode Extensions：可用（hypervisor 运行时 WMI 会回报 False，属正常）'
+    } else {
+        $lines += ('硬件虚拟化（VT-x / AMD-V）：' + $(if ($c.Vt) { '已启用' } else { '未启用 —— 需进 BIOS 打开' }))
+        $lines += ('SLAT：' + $(if ($c.Slat) { '支持' } else { '不支持' }) + '　·　VM Monitor Mode Extensions：' + $(if ($c.VmMon) { '支持' } else { '不支持' }))
+    }
+
+    $featText = @()
+    foreach ($k in $c.Features.Keys) {
+        $v = $c.Features[$k]
+        $label = $k
+        if ($k -eq 'Microsoft-Hyper-V-All') { $label = 'Hyper-V' }
+        if ($k -eq 'HypervisorPlatform') { $label = 'Windows Hypervisor Platform' }
+        $st = '未知'
+        if ($v -eq 1) { $st = '已启用' } elseif ($v -eq 2) { $st = '未启用' } elseif ($v -eq 3) { $st = '不存在' }
+        $featText += ($label + ' ' + $st)
+    }
+    $lines += ('Windows 功能：' + ($featText -join ' · '))
+
+    $bcdText = '无法读取'
+    if ($null -ne $setting) { if ([string]::IsNullOrEmpty($setting)) { $bcdText = '未设置（默认 auto）' } else { $bcdText = $setting } }
+    $lines += ('BCD hypervisorlaunchtype：' + $bcdText)
+
+    if (-not $c.Hypervisor -and $c.Vt -eq $false) {
+        $lines += '→ 警告：CPU 硬件虚拟化未启用，需进 BIOS 打开 VT-x / AMD-V。'
+    } elseif ($setting -eq 'off') {
+        if ($c.Hypervisor) { $lines += '→ BCD 已设为关闭，但还没重启（当前 hypervisor 仍在运行）。重启后进入三角洲模式。' }
+        else { $lines += '→ 当前为三角洲模式：虚拟化已关闭。要用 Docker 请切回 Docker 模式并重启。' }
+    } elseif (-not $c.Hypervisor) {
+        $lines += '→ BCD 已设为开启，但 hypervisor 未加载 —— 若刚切换过，重启后生效。'
+    } else {
+        $lines += '→ 虚拟化已就绪：Docker Desktop / WSL2 可用。'
+    }
+
+    return ($lines -join $nl)
+}
+
+# ---------------------------------------------------------------
 # 3. 命令行模式
 # ---------------------------------------------------------------
 if ($Mode -ne 'gui') {
@@ -169,6 +331,14 @@ if ($Mode -ne 'gui') {
         } elseif (($current -eq 'off' -and $rt.HypervisorPresent) -or ($current -eq 'auto' -and -not $rt.HypervisorPresent)) {
             Write-Host '  [!] 设置与实际不一致，需要重启电脑才会生效' -ForegroundColor Yellow
         }
+        Write-Host ''
+        Write-Host '========== ACE 反作弊 ==========' -ForegroundColor Cyan
+        $aceInfo = Get-AceInfo
+        ((Format-AceReport -ace $aceInfo) -split '\r?\n') | ForEach-Object { Write-Host ('  ' + $_) }
+        Write-Host ''
+        Write-Host '========== CPU 虚拟化 ==========' -ForegroundColor Cyan
+        $cpuInfo = Get-CpuVirtInfo
+        ((Format-CpuReport -c $cpuInfo -setting $current) -split '\r?\n') | ForEach-Object { Write-Host ('  ' + $_) }
         Write-Host ''
         exit 0
     }
@@ -254,6 +424,22 @@ $formH = [int][Math]::Min([Math]::Max([int]($u * 26), [int]($wa.Height * 0.55)),
 $form.ClientSize  = New-Object System.Drawing.Size($formW, $formH)
 $form.MinimumSize = New-Object System.Drawing.Size([int]($formW * 0.70), [int]($formH * 0.70))
 
+# ---- 顶层选项卡：虚拟化切换 / ACE + CPU 检测 ----
+$tabs = New-Object System.Windows.Forms.TabControl
+$tabs.Dock = 'Fill'
+
+$tabMain = New-Object System.Windows.Forms.TabPage
+$tabMain.Text = '虚拟化切换'
+$tabMain.BackColor = $form.BackColor
+
+$tabDiag = New-Object System.Windows.Forms.TabPage
+$tabDiag.Text = 'ACE / CPU 检测'
+$tabDiag.BackColor = $form.BackColor
+
+$tabs.Controls.Add($tabMain)
+$tabs.Controls.Add($tabDiag)
+$form.Controls.Add($tabs)
+
 # ---- 根布局：6 行，最后一行（日志）自适应占满剩余空间 ----
 $root = New-Object System.Windows.Forms.TableLayoutPanel
 $root.Dock = 'Fill'
@@ -267,7 +453,7 @@ $root.Padding = New-Object System.Windows.Forms.Padding($pad, $pad, $pad, $pad)
 [void]$root.RowStyles.Add((New-Object System.Windows.Forms.RowStyle([System.Windows.Forms.SizeType]::Absolute, [int]($u * 3.2))))
 [void]$root.RowStyles.Add((New-Object System.Windows.Forms.RowStyle([System.Windows.Forms.SizeType]::AutoSize, 0)))
 [void]$root.RowStyles.Add((New-Object System.Windows.Forms.RowStyle([System.Windows.Forms.SizeType]::Percent, 100)))
-$form.Controls.Add($root)
+$tabMain.Controls.Add($root)
 
 # ---- 第 0 行：标题 ----
 $lblTitle = New-Object System.Windows.Forms.Label
@@ -388,6 +574,76 @@ $txtLog.BackColor = [System.Drawing.Color]::White
 $txtLog.Margin = New-Object System.Windows.Forms.Padding(0)
 $root.Controls.Add($txtLog, 0, 5)
 
+# ---------------------------------------------------------------
+# 选项卡 2：ACE 反作弊 / CPU 虚拟化 状态检测
+# ---------------------------------------------------------------
+$diagRoot = New-Object System.Windows.Forms.TableLayoutPanel
+$diagRoot.Dock = 'Fill'
+$diagRoot.ColumnCount = 1
+$diagRoot.RowCount = 7
+$diagRoot.Padding = New-Object System.Windows.Forms.Padding($pad)
+[void]$diagRoot.ColumnStyles.Add((New-Object System.Windows.Forms.ColumnStyle([System.Windows.Forms.SizeType]::Percent, 100)))
+for ($i = 0; $i -lt 6; $i++) { [void]$diagRoot.RowStyles.Add((New-Object System.Windows.Forms.RowStyle([System.Windows.Forms.SizeType]::AutoSize, 0))) }
+[void]$diagRoot.RowStyles.Add((New-Object System.Windows.Forms.RowStyle([System.Windows.Forms.SizeType]::Percent, 100)))
+$tabDiag.Controls.Add($diagRoot)
+
+$lblAceTitle = New-Object System.Windows.Forms.Label
+$lblAceTitle.Text = 'ACE 反作弊状态'
+$lblAceTitle.Font = New-Object System.Drawing.Font('Microsoft YaHei UI', 12, [System.Drawing.FontStyle]::Bold)
+$lblAceTitle.AutoSize = $true
+$diagRoot.Controls.Add($lblAceTitle, 0, 0)
+
+$lblAceBody = New-Object System.Windows.Forms.Label
+$lblAceBody.AutoSize = $true
+$lblAceBody.MaximumSize = New-Object System.Drawing.Size([int]($formW - 4 * $pad), 0)
+$lblAceBody.Text = '（点击“刷新检测”读取）'
+$diagRoot.Controls.Add($lblAceBody, 0, 1)
+
+$diagFlow = New-Object System.Windows.Forms.FlowLayoutPanel
+$diagFlow.Dock = 'Fill'
+$diagFlow.AutoSize = $true
+$diagFlow.WrapContents = $true
+$diagFlow.Margin = New-Object System.Windows.Forms.Padding(0, [int]($u * 0.4), 0, $pad)
+$diagRoot.Controls.Add($diagFlow, 0, 2)
+
+$btnDiagRefresh = New-Object System.Windows.Forms.Button
+$btnDiagRefresh.Text = '刷新检测'
+$btnDiagRefresh.AutoSize = $true
+$btnDiagRefresh.Margin = New-Object System.Windows.Forms.Padding(0, 0, $pad, 0)
+$diagFlow.Controls.Add($btnDiagRefresh)
+
+$btnAceGuide = New-Object System.Windows.Forms.Button
+$btnAceGuide.Text = '更新 ACE 指引'
+$btnAceGuide.AutoSize = $true
+$btnAceGuide.Margin = New-Object System.Windows.Forms.Padding(0, 0, $pad, 0)
+$diagFlow.Controls.Add($btnAceGuide)
+
+$btnOpenAce = New-Object System.Windows.Forms.Button
+$btnOpenAce.Text = '打开 ACE 目录'
+$btnOpenAce.AutoSize = $true
+$btnOpenAce.Margin = New-Object System.Windows.Forms.Padding(0, 0, $pad, 0)
+$diagFlow.Controls.Add($btnOpenAce)
+
+$lblCpuTitle = New-Object System.Windows.Forms.Label
+$lblCpuTitle.Text = 'CPU 虚拟化状态'
+$lblCpuTitle.Font = New-Object System.Drawing.Font('Microsoft YaHei UI', 12, [System.Drawing.FontStyle]::Bold)
+$lblCpuTitle.AutoSize = $true
+$lblCpuTitle.Margin = New-Object System.Windows.Forms.Padding(0, $pad, 0, 0)
+$diagRoot.Controls.Add($lblCpuTitle, 0, 3)
+
+$lblCpuBody = New-Object System.Windows.Forms.Label
+$lblCpuBody.AutoSize = $true
+$lblCpuBody.MaximumSize = New-Object System.Drawing.Size([int]($formW - 4 * $pad), 0)
+$lblCpuBody.Text = '（点击“刷新检测”读取）'
+$diagRoot.Controls.Add($lblCpuBody, 0, 4)
+
+$lblDiagHint = New-Object System.Windows.Forms.Label
+$lblDiagHint.Text = '提示：ACE 只在启动游戏时工作，平时服务 / 驱动处于停止状态是正常的。'
+$lblDiagHint.ForeColor = [System.Drawing.Color]::DimGray
+$lblDiagHint.AutoSize = $true
+$lblDiagHint.Margin = New-Object System.Windows.Forms.Padding(0, $pad, 0, 0)
+$diagRoot.Controls.Add($lblDiagHint, 0, 5)
+
 function Add-Log {
     param([string]$Message)
     $stamp = Get-Date -Format 'HH:mm:ss'
@@ -435,6 +691,23 @@ function Update-View {
 
     $note = Read-StateNote
     if ([string]::IsNullOrEmpty($note)) { $lblNote.Text = '' } else { $lblNote.Text = '上次操作: ' + $note }
+
+    Update-DiagView
+}
+
+function Update-DiagView {
+    try {
+        $ace = Get-AceInfo
+        $lblAceBody.Text = Format-AceReport -ace $ace
+    } catch {
+        $lblAceBody.Text = 'ACE 检测失败：' + $_.Exception.Message
+    }
+    try {
+        $cv = Get-CpuVirtInfo
+        $lblCpuBody.Text = Format-CpuReport -c $cv -setting (Get-HvSetting)
+    } catch {
+        $lblCpuBody.Text = 'CPU 虚拟化检测失败：' + $_.Exception.Message
+    }
 }
 
 function Apply-Setting {
@@ -491,6 +764,42 @@ $btnRefresh.Add_Click({
     Add-Log '已刷新状态。'
 })
 
+$btnDiagRefresh.Add_Click({
+    Update-DiagView
+    Add-Log '已刷新 ACE / CPU 虚拟化检测。'
+})
+
+$btnOpenAce.Add_Click({
+    $ace = Get-AceInfo
+    if ($ace.Installed) {
+        Start-Process -FilePath 'explorer.exe' -ArgumentList ('"' + $ace.Dir + '"') | Out-Null
+    } else {
+        [System.Windows.Forms.MessageBox]::Show('未找到 ACE 安装目录（C:\Program Files\AntiCheatExpert）。', 'HyperV-Switch') | Out-Null
+    }
+})
+
+$btnAceGuide.Add_Click({
+    $msg = @(
+        'ACE 由游戏启动时自动更新，没有可独立运行的更新程序。',
+        '',
+        '官方常用的「更新 / 修复 ACE」步骤：',
+        '1. 完全退出三角洲行动和启动器',
+        '2. 以管理员身份运行 C:\Program Files\AntiCheatExpert\Uninstaller.exe 卸载 ACE',
+        '   （或直接删除 C:\Program Files\AntiCheatExpert 整个文件夹）',
+        '3. 重启电脑',
+        '4. 重新打开游戏 —— 启动时会自动下载安装最新版 ACE',
+        '',
+        'WeGame / Steam 客户端的「修复游戏」也可以触发 ACE 重新安装。',
+        '',
+        '是否打开 ACE 安装目录？'
+    ) -join [Environment]::NewLine
+    $r = [System.Windows.Forms.MessageBox]::Show($msg, 'ACE 更新 / 修复指引', 'YesNo', 'Information')
+    if ($r -eq 'Yes') {
+        $ace = Get-AceInfo
+        if ($ace.Installed) { Start-Process -FilePath 'explorer.exe' -ArgumentList ('"' + $ace.Dir + '"') | Out-Null }
+    }
+})
+
 # 窗口缩放时重新计算换行宽度，保证文字始终完整可见
 $form.Add_Resize({
     $wAvail = [int][Math]::Max(160, $form.ClientSize.Width - 4 * $pad)
@@ -498,6 +807,8 @@ $form.Add_Resize({
     $lblSub.MaximumSize = $sz
     $lblBcd.MaximumSize = $sz
     $lblRuntime.MaximumSize = $sz
+    $lblAceBody.MaximumSize = $sz
+    $lblCpuBody.MaximumSize = $sz
 })
 
 $form.Add_Shown({

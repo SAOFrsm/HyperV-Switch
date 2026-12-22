@@ -20,8 +20,8 @@ Windows 的 BCD 里有一个 `hypervisorlaunchtype` 设置，但两个需求正�
 
 | 文件 | 大小 | 说明 |
 | --- | --- | --- |
-| **[HyperV-Switch.exe](https://github.com/SAOFrsm/HyperV-Switch/releases/latest/download/HyperV-Switch.exe)** | 69.5 KB | 推荐，双击就用（会弹 UAC） |
-| **[HyperV-Switch-Single.cmd](https://github.com/SAOFrsm/HyperV-Switch/releases/latest/download/HyperV-Switch-Single.cmd)** | 30.5 KB | 单文件脚本版，效果相同 |
+| **[HyperV-Switch.exe](https://github.com/SAOFrsm/HyperV-Switch/releases/latest/download/HyperV-Switch.exe)** | 85.0 KB | 推荐，双击就用（会弹 UAC） |
+| **[HyperV-Switch-Single.cmd](https://github.com/SAOFrsm/HyperV-Switch/releases/latest/download/HyperV-Switch-Single.cmd)** | 50.2 KB | 单文件脚本版，效果相同 |
 
 也可以直接在本页点 [HyperV-Switch.exe](HyperV-Switch.exe) 后按 **Download raw file** 下载。
 
@@ -37,6 +37,21 @@ Windows 的 BCD 里有一个 `hypervisorlaunchtype` 设置，但两个需求正�
 切换后**必须重启**才生效。
 
 ![screenshot](docs/screenshot.png)
+
+### v1.1.0 新增：ACE / CPU 检测
+
+窗口顶部多了一个 **「ACE / CPU 检测」** 标签页：
+
+- **ACE 反作弊状态**：安装目录、版本、服务状态、驱动（ACE-BOOT / ACE-GAME / ACE-ADVT / ACE-SSC-DRV64）、ACE / SGuard 进程、组件最近更新时间
+- **CPU 虚拟化状态**：硬件虚拟化（VT-x / AMD-V）、SLAT、VM Monitor Mode Extensions、Hypervisor 是否加载、相关 Windows 功能状态、BCD 的 hypervisorlaunchtype，并给出结论（例如「BCD 已设为关闭，但还没重启」）
+- 按钮：**刷新检测** / **更新 ACE 指引** / **打开 ACE 目录**
+
+![ACE / CPU 检测页](docs/screenshot-diag.png)
+
+> 注：hypervisor 运行期间 Windows 会把 `VirtualizationFirmwareEnabled` 等 WMI 字段报成 False（属正常现象），所以检测在 hypervisor 已加载时直接判定「硬件虚拟化已启用」，不采信这几个字段。
+>
+> ACE 没有可独立调用的更新器（自带的 `SGuardUpdate64.exe` 单独运行会直接退出）。「更新 ACE 指引」按钮给出的做法是：
+> 退出游戏 → 用管理员运行 `C:\Program Files\AntiCheatExpert\Uninstaller.exe` 卸载 ACE（或删除该目录）→ 重启 → 重新打开游戏，启动时自动装回最新版。
 
 ## 界面说明了什么
 
@@ -93,6 +108,8 @@ powershell -ExecutionPolicy Bypass -File src\HyperV-Switch.ps1 -Mode toggle   # 
 
 也可以加 `-SkipRebootConfirm` 跳过重启确认。
 
+`-Mode status` 还会打印 ACE 反作弊与 CPU 虚拟化的检测信息。
+
 ## 从源码构建
 
 ```text
@@ -109,15 +126,15 @@ powershell -ExecutionPolicy Bypass -File src\build.ps1
 
 输出 `HyperV-Switch.exe` 与 `HyperV-Switch-Single.cmd`，不需要装 Visual Studio。
 
-## SHA-256（v1.0.0）
+## SHA-256（v1.1.0）
 
 ```
-EE8ADDA1D74868F660FD9166DE9C200A505E5D2A53AAC18E86EF10D050358F9F  HyperV-Switch.exe
-8F2671990E09F18DAB21307CC4E8706BAD2FF09F571F05B5008475FDF11CECF6  HyperV-Switch-Single.cmd
-E50CEE082FC3F72777842BF01FD16CB39772E5B594B31539099B68F7C8D2B400  src/HyperV-Switch.ps1
+0BBD26A20AD042C315EDF59D7C0D6382E652093FF37057F3019024494F878503  HyperV-Switch.exe
+68FBA4D8BE0F3AA5BF9A820163E0CCA58B13835A7354EC8CE7BDD49AF2C2BB3B  HyperV-Switch-Single.cmd
+70765C506AEF2E05C2CD664992832720811349C3B917897E81B5E61C3CEE4C26  src/HyperV-Switch.ps1
 ```
 
-> 以上是 v1.0.0 Release 附件的哈希。自行运行 `src/build.ps1` 重新编译出来的 exe 会因 PE 时间戳不同而哈希不同，属于正常现象；内嵌的脚本载荷应与 `src/HyperV-Switch.ps1` 一致。
+> 以上是 v1.1.0 Release 附件的哈希。自行运行 `src/build.ps1` 重新编译出来的 exe 会因 PE 时间戳不同而哈希不同，属于正常现象；内嵌的脚本载荷应与 `src/HyperV-Switch.ps1` 一致。
 
 ## License
 
