@@ -1,0 +1,4 @@
+# build artefacts
+*.ico
+*.pdb
+*.log

@@ -1,0 +1,528 @@
+﻿<#
+================================================================
+ HyperV-Switch.ps1  -  虚拟机监控程序 (Hyper-V) 一键切换器
+----------------------------------------------------------------
+ 为什么需要它：
+   * 三角洲行动等使用 ACE 反作弊的游戏，要求 hypervisor 关闭
+   * Docker Desktop (WSL2 后端) 要求 hypervisor 开启
+   两者互斥，只能靠改 BCD 里的 hypervisorlaunchtype 并重启来切换。
+
+ 用法：
+   [图形界面] 双击 HyperV-Switch.cmd（会自动请求管理员权限）
+   [命令行]
+     powershell -ExecutionPolicy Bypass -File HyperV-Switch.ps1 -Mode status   查看状态
+     powershell -ExecutionPolicy Bypass -File HyperV-Switch.ps1 -Mode off      关闭(游戏模式)
+     powershell -ExecutionPolicy Bypass -File HyperV-Switch.ps1 -Mode auto     开启(Docker模式)
+     powershell -ExecutionPolicy Bypass -File HyperV-Switch.ps1 -Mode toggle   反向切换
+     加 -SkipRebootConfirm 则不弹重启确认
+
+ 注意：bcdedit 的改动必须重启电脑才会真正生效。
+================================================================
+#>
+param(
+    [ValidateSet('gui','status','off','auto','toggle')]
+    [string]$Mode = 'gui',
+
+    [switch]$SkipRebootConfirm
+)
+
+$ErrorActionPreference = 'Stop'
+
+# ---------------------------------------------------------------
+# 0. 管理员权限自举
+# ---------------------------------------------------------------
+function Test-IsAdmin {
+    $identity = [Security.Principal.WindowsIdentity]::GetCurrent()
+    $principal = New-Object Security.Principal.WindowsPrincipal($identity)
+    return $principal.IsInRole([Security.Principal.WindowsBuiltInRole]::Administrator)
+}
+
+if (-not (Test-IsAdmin) -and $Mode -ne 'status') {
+    $argList = @('-NoProfile', '-ExecutionPolicy', 'Bypass', '-File', ('"{0}"' -f $PSCommandPath), '-Mode', $Mode)
+    if ($SkipRebootConfirm) { $argList += '-SkipRebootConfirm' }
+    try {
+        Start-Process -FilePath 'powershell.exe' -Verb RunAs -ArgumentList $argList | Out-Null
+    } catch {
+        Write-Host '需要管理员权限，但提权被取消或失败。' -ForegroundColor Red
+    }
+    exit
+}
+
+# ---------------------------------------------------------------
+# 1. 读写 BCD
+# ---------------------------------------------------------------
+function Get-HvSetting {
+    # 返回值：'off' / 'auto' / ''（BCD 未显式设置，默认等同 auto）/ $null（读取失败，通常是无管理员权限）
+    $raw = ''
+    try {
+        $raw = (& bcdedit /enum '{current}' 2>&1 | Out-String)
+    } catch {
+        return $null
+    }
+    if ($LASTEXITCODE -ne 0) { return $null }
+    if ($raw -match '(?im)^\s*hypervisorlaunchtype\s+(\S+)\s*$') {
+        return $Matches[1].Trim().ToLower()
+    }
+    return ''
+}
+
+function Set-HvSetting {
+    param([ValidateSet('off','auto')][string]$Value)
+
+    $out = (& bcdedit /set hypervisorlaunchtype $Value 2>&1 | Out-String)
+    $exit = $LASTEXITCODE
+    return [pscustomobject]@{
+        Success = ($exit -eq 0)
+        ExitCode = $exit
+        Output  = $out.Trim()
+        Target  = $Value
+    }
+}
+
+function Get-RuntimeInfo {
+    $hvPresent = $null
+    try {
+        $hvPresent = (Get-CimInstance -ClassName Win32_ComputerSystem -Property HypervisorPresent).HypervisorPresent
+    } catch { $hvPresent = $null }
+
+    $dockerRunning = $false
+    try {
+        $dockerRunning = @(Get-Process -Name 'Docker Desktop' -ErrorAction SilentlyContinue).Count -gt 0
+    } catch { }
+
+    $wslRunning = $false
+    try {
+        $wslRunning = @(Get-Process -Name 'vmmem', 'vmmemWSL' -ErrorAction SilentlyContinue).Count -gt 0
+    } catch { }
+
+    return [pscustomobject]@{
+        HypervisorPresent = $hvPresent
+        DockerRunning     = $dockerRunning
+        WslVmRunning      = $wslRunning
+    }
+}
+
+$StateFile = Join-Path $env:LOCALAPPDATA 'HyperV-Switch\last-state.txt'
+
+function Save-StateNote {
+    param([string]$Value, [string]$HumanName)
+    try {
+        $dir = Split-Path -Parent $StateFile
+        if (-not (Test-Path -LiteralPath $dir)) { New-Item -ItemType Directory -Path $dir -Force | Out-Null }
+        $text = ((Get-Date -Format 'yyyy-MM-dd HH:mm:ss') + ' | ' + $Value + ' | ' + $HumanName)
+        # 显式写入 UTF-8 BOM，避免 PowerShell 5.1 按 ANSI 读取时中文乱码
+        $enc = New-Object System.Text.UTF8Encoding($true)
+        [System.IO.File]::WriteAllText($StateFile, $text, $enc)
+    } catch { }
+}
+
+function Read-StateNote {
+    try {
+        if (Test-Path -LiteralPath $StateFile) {
+            return (Get-Content -LiteralPath $StateFile -Raw).Trim()
+        }
+    } catch { }
+    return ''
+}
+
+function Format-StateText {
+    param($Setting)
+    if ($null -eq $Setting) { return '无法读取（需要管理员权限）' }
+    switch ($Setting) {
+        'off'  { return '已关闭 (hypervisorlaunchtype = Off)' }
+        'auto' { return '已开启 (hypervisorlaunchtype = Auto)' }
+        ''     { return '未显式设置，默认为开启 (Auto)' }
+        default { return ('未知取值: ' + $Setting) }
+    }
+}
+
+# ---------------------------------------------------------------
+# 2. 重启
+# ---------------------------------------------------------------
+function Invoke-Reboot {
+    param([int]$DelaySeconds = 30)
+    $msg = '虚拟化设置已修改，正在重启...'
+    & shutdown.exe /r /t $DelaySeconds /c $msg | Out-Null
+    return ($LASTEXITCODE -eq 0)
+}
+
+# ---------------------------------------------------------------
+# 3. 命令行模式
+# ---------------------------------------------------------------
+if ($Mode -ne 'gui') {
+
+    $current = Get-HvSetting
+    $rt = Get-RuntimeInfo
+
+    if ($Mode -eq 'status') {
+        Write-Host ''
+        Write-Host '========== 虚拟化状态 ==========' -ForegroundColor Cyan
+        Write-Host ('  BCD 设置       : ' + (Format-StateText -Setting $current))
+        Write-Host ('  本次已加载     : ' + $(if ($rt.HypervisorPresent) { '是 (hypervisor 正在运行)' } else { '否 (hypervisor 未加载)' }))
+        Write-Host ('  Docker Desktop : ' + $(if ($rt.DockerRunning) { '运行中' } else { '未运行' }))
+        Write-Host ('  WSL 虚拟机进程 : ' + $(if ($rt.WslVmRunning) { '存在 (vmmem)' } else { '无' }))
+        Write-Host ('  管理员权限     : ' + $(if (Test-IsAdmin) { '有' } else { '无' }))
+        $note = Read-StateNote
+        if (-not [string]::IsNullOrEmpty($note)) { Write-Host ('  最后操作记录   : ' + $note) }
+        if ($null -eq $current) {
+            Write-Host '  [!] 读取 BCD 需要管理员权限，请以管理员身份运行以获取准确值' -ForegroundColor Yellow
+        } elseif (($current -eq 'off' -and $rt.HypervisorPresent) -or ($current -eq 'auto' -and -not $rt.HypervisorPresent)) {
+            Write-Host '  [!] 设置与实际不一致，需要重启电脑才会生效' -ForegroundColor Yellow
+        }
+        Write-Host ''
+        exit 0
+    }
+
+    switch ($Mode) {
+        'off'    { $target = 'off' }
+        'auto'   { $target = 'auto' }
+        'toggle' { if ($current -eq 'off') { $target = 'auto' } else { $target = 'off' } }
+    }
+
+    Write-Host ('正在设置 hypervisorlaunchtype = ' + $target + ' ...')
+    $result = Set-HvSetting -Value $target
+
+    if (-not $result.Success) {
+        Write-Host ('设置失败 (exit ' + $result.ExitCode + ')' ) -ForegroundColor Red
+        Write-Host $result.Output
+        exit 1
+    }
+
+    $after = Get-HvSetting
+    Save-StateNote -Value $target -HumanName $(if ($target -eq 'off') { '三角洲模式' } else { 'Docker 模式' })
+    Write-Host ('设置成功，当前 BCD 值 = ' + $after) -ForegroundColor Green
+
+    if ($target -eq 'off') {
+        Write-Host '提示：重启后 Docker Desktop 将无法使用（WSL2 需要 hypervisor）。' -ForegroundColor Yellow
+    } else {
+        Write-Host '提示：重启后可以正常使用 Docker Desktop。' -ForegroundColor Yellow
+    }
+
+    if (-not $SkipRebootConfirm) {
+        $ans = Read-Host '现在重启使设置生效吗？(y/N)'
+        if ($ans -match '^(y|yes)$') {
+            if (Invoke-Reboot -DelaySeconds 30) {
+                Write-Host '已计划 30 秒后重启。要取消请运行: shutdown /a' -ForegroundColor Yellow
+            } else {
+                Write-Host '重启命令执行失败，请手动重启。' -ForegroundColor Red
+            }
+        } else {
+            Write-Host '已跳过重启。请稍后手动重启使设置生效。'
+        }
+    }
+    exit 0
+}
+
+# ---------------------------------------------------------------
+# 4. 图形界面（自适应布局：容器排版 + 以字体行高为单位，不写死像素坐标）
+# ---------------------------------------------------------------
+Add-Type -AssemblyName System.Windows.Forms
+Add-Type -AssemblyName System.Drawing
+[System.Windows.Forms.Application]::EnableVisualStyles()
+
+# 声明 DPI 感知，避免系统对窗口做位图放大导致发虚
+if (-not ('DpiHelper' -as [type])) {
+    Add-Type -TypeDefinition @'
+using System;
+using System.Runtime.InteropServices;
+public class DpiHelper {
+    [DllImport("user32.dll")] public static extern bool SetProcessDPIAware();
+}
+'@ -ErrorAction SilentlyContinue
+}
+try { [DpiHelper]::SetProcessDPIAware() | Out-Null } catch { }
+
+$form = New-Object System.Windows.Forms.Form
+$form.Text = '虚拟化切换器  -  三角洲 / Docker'
+$form.Font = New-Object System.Drawing.Font('Microsoft YaHei UI', 9)
+$form.AutoScaleMode = [System.Windows.Forms.AutoScaleMode]::None
+$form.StartPosition = 'CenterScreen'
+$form.FormBorderStyle = 'Sizable'
+$form.MaximizeBox = $false
+$form.BackColor = [System.Drawing.Color]::FromArgb(248, 249, 251)
+
+# 统一尺寸单位：u = 当前字体行高（随系统 DPI 自动变化，所有间距都按它算）
+$u   = [int][Math]::Max(16, $form.Font.Height)
+$pad = [int]($u * 0.8)
+
+# 窗口尺寸取屏幕可用区域的比例，并限制在合理范围，避免超出笔记本小屏
+$wa    = [System.Windows.Forms.Screen]::PrimaryScreen.WorkingArea
+$maxW  = [int]($wa.Width * 0.92)
+$maxH  = [int]($wa.Height * 0.92)
+$formW = [int][Math]::Min([Math]::Max([int]($u * 40), [int]($wa.Width * 0.30)), $maxW)
+$formH = [int][Math]::Min([Math]::Max([int]($u * 26), [int]($wa.Height * 0.55)), $maxH)
+$form.ClientSize  = New-Object System.Drawing.Size($formW, $formH)
+$form.MinimumSize = New-Object System.Drawing.Size([int]($formW * 0.70), [int]($formH * 0.70))
+
+# ---- 根布局：6 行，最后一行（日志）自适应占满剩余空间 ----
+$root = New-Object System.Windows.Forms.TableLayoutPanel
+$root.Dock = 'Fill'
+$root.ColumnCount = 1
+$root.RowCount = 6
+$root.Padding = New-Object System.Windows.Forms.Padding($pad, $pad, $pad, $pad)
+[void]$root.ColumnStyles.Add((New-Object System.Windows.Forms.ColumnStyle([System.Windows.Forms.SizeType]::Percent, 100)))
+[void]$root.RowStyles.Add((New-Object System.Windows.Forms.RowStyle([System.Windows.Forms.SizeType]::AutoSize, 0)))
+[void]$root.RowStyles.Add((New-Object System.Windows.Forms.RowStyle([System.Windows.Forms.SizeType]::AutoSize, 0)))
+[void]$root.RowStyles.Add((New-Object System.Windows.Forms.RowStyle([System.Windows.Forms.SizeType]::AutoSize, 0)))
+[void]$root.RowStyles.Add((New-Object System.Windows.Forms.RowStyle([System.Windows.Forms.SizeType]::Absolute, [int]($u * 3.2))))
+[void]$root.RowStyles.Add((New-Object System.Windows.Forms.RowStyle([System.Windows.Forms.SizeType]::AutoSize, 0)))
+[void]$root.RowStyles.Add((New-Object System.Windows.Forms.RowStyle([System.Windows.Forms.SizeType]::Percent, 100)))
+$form.Controls.Add($root)
+
+# ---- 第 0 行：标题 ----
+$lblTitle = New-Object System.Windows.Forms.Label
+$lblTitle.Text = '虚拟机监控程序 一键切换'
+$lblTitle.Font = New-Object System.Drawing.Font('Microsoft YaHei UI', 15, [System.Drawing.FontStyle]::Bold)
+$lblTitle.AutoSize = $true
+$lblTitle.Margin = New-Object System.Windows.Forms.Padding(0, 0, 0, [int]($u * 0.3))
+$root.Controls.Add($lblTitle, 0, 0)
+
+# ---- 第 1 行：说明文字（自动换行，随窗口宽度变化） ----
+$lblSub = New-Object System.Windows.Forms.Label
+$lblSub.Text = '三角洲等 ACE 反作弊游戏需要关闭；Docker Desktop (WSL2) 需要开启。两者互斥，切换后必须重启电脑才会生效。'
+$lblSub.ForeColor = [System.Drawing.Color]::DimGray
+$lblSub.AutoSize = $true
+$lblSub.MaximumSize = New-Object System.Drawing.Size([int]($formW - 4 * $pad), 0)
+$lblSub.Margin = New-Object System.Windows.Forms.Padding(0, 0, 0, $pad)
+$root.Controls.Add($lblSub, 0, 1)
+
+# ---- 第 2 行：状态面板 ----
+$panel = New-Object System.Windows.Forms.Panel
+$panel.Dock = 'Fill'
+$panel.AutoSize = $true
+$panel.BackColor = [System.Drawing.Color]::White
+$panel.BorderStyle = 'FixedSingle'
+$panel.Padding = New-Object System.Windows.Forms.Padding($pad)
+$panel.Margin = New-Object System.Windows.Forms.Padding(0, 0, 0, $pad)
+$root.Controls.Add($panel, 0, 2)
+
+$panelLayout = New-Object System.Windows.Forms.TableLayoutPanel
+$panelLayout.Dock = 'Fill'
+$panelLayout.AutoSize = $true
+$panelLayout.ColumnCount = 1
+$panelLayout.RowCount = 3
+[void]$panelLayout.ColumnStyles.Add((New-Object System.Windows.Forms.ColumnStyle([System.Windows.Forms.SizeType]::Percent, 100)))
+for ($i = 0; $i -lt 3; $i++) {
+    [void]$panelLayout.RowStyles.Add((New-Object System.Windows.Forms.RowStyle([System.Windows.Forms.SizeType]::AutoSize, 0)))
+}
+$panel.Controls.Add($panelLayout)
+
+$lblState = New-Object System.Windows.Forms.Label
+$lblState.Font = New-Object System.Drawing.Font('Microsoft YaHei UI', 11, [System.Drawing.FontStyle]::Bold)
+$lblState.AutoSize = $true
+$lblState.Margin = New-Object System.Windows.Forms.Padding(0, 0, 0, [int]($u * 0.4))
+$panelLayout.Controls.Add($lblState, 0, 0)
+
+$lblBcd = New-Object System.Windows.Forms.Label
+$lblBcd.ForeColor = [System.Drawing.Color]::DimGray
+$lblBcd.AutoSize = $true
+$lblBcd.MaximumSize = New-Object System.Drawing.Size([int]($formW - 4 * $pad), 0)
+$lblBcd.Margin = New-Object System.Windows.Forms.Padding(0)
+$panelLayout.Controls.Add($lblBcd, 0, 1)
+
+$lblRuntime = New-Object System.Windows.Forms.Label
+$lblRuntime.ForeColor = [System.Drawing.Color]::DimGray
+$lblRuntime.AutoSize = $true
+$lblRuntime.MaximumSize = New-Object System.Drawing.Size([int]($formW - 4 * $pad), 0)
+$lblRuntime.Margin = New-Object System.Windows.Forms.Padding(0)
+$panelLayout.Controls.Add($lblRuntime, 0, 2)
+
+# ---- 第 3 行：两个大按钮（等宽，高度按行高计算） ----
+$btnRow = New-Object System.Windows.Forms.TableLayoutPanel
+$btnRow.Dock = 'Fill'
+$btnRow.ColumnCount = 2
+$btnRow.RowCount = 1
+$btnRow.Margin = New-Object System.Windows.Forms.Padding(0, 0, 0, $pad)
+[void]$btnRow.ColumnStyles.Add((New-Object System.Windows.Forms.ColumnStyle([System.Windows.Forms.SizeType]::Percent, 50)))
+[void]$btnRow.ColumnStyles.Add((New-Object System.Windows.Forms.ColumnStyle([System.Windows.Forms.SizeType]::Percent, 50)))
+[void]$btnRow.RowStyles.Add((New-Object System.Windows.Forms.RowStyle([System.Windows.Forms.SizeType]::Percent, 100)))
+$root.Controls.Add($btnRow, 0, 3)
+
+$btnFont = New-Object System.Drawing.Font('Microsoft YaHei UI', 10)
+
+$btnGame = New-Object System.Windows.Forms.Button
+$btnGame.Text = '关闭虚拟化 → 三角洲模式'
+$btnGame.Font = $btnFont
+$btnGame.Dock = 'Fill'
+$btnGame.BackColor = [System.Drawing.Color]::FromArgb(255, 243, 232)
+$btnGame.Margin = New-Object System.Windows.Forms.Padding(0, 0, [int]($pad / 2), 0)
+$btnRow.Controls.Add($btnGame, 0, 0)
+
+$btnDocker = New-Object System.Windows.Forms.Button
+$btnDocker.Text = '开启虚拟化 → Docker 模式'
+$btnDocker.Font = $btnFont
+$btnDocker.Dock = 'Fill'
+$btnDocker.BackColor = [System.Drawing.Color]::FromArgb(232, 245, 236)
+$btnDocker.Margin = New-Object System.Windows.Forms.Padding([int]($pad / 2), 0, 0, 0)
+$btnRow.Controls.Add($btnDocker, 1, 0)
+
+# ---- 第 4 行：刷新按钮 + 上次操作 ----
+$row4 = New-Object System.Windows.Forms.FlowLayoutPanel
+$row4.Dock = 'Fill'
+$row4.AutoSize = $true
+$row4.WrapContents = $false
+$row4.Margin = New-Object System.Windows.Forms.Padding(0, 0, 0, [int]($u * 0.4))
+$root.Controls.Add($row4, 0, 4)
+
+$btnRefresh = New-Object System.Windows.Forms.Button
+$btnRefresh.Text = '刷新状态'
+$btnRefresh.AutoSize = $true
+$btnRefresh.Margin = New-Object System.Windows.Forms.Padding(0, 0, $pad, 0)
+$row4.Controls.Add($btnRefresh)
+
+$lblNote = New-Object System.Windows.Forms.Label
+$lblNote.Text = ''
+$lblNote.AutoSize = $true
+$lblNote.ForeColor = [System.Drawing.Color]::DimGray
+$lblNote.Margin = New-Object System.Windows.Forms.Padding(0, [int]($u * 0.5), 0, 0)
+$row4.Controls.Add($lblNote)
+
+# ---- 第 5 行：操作日志（占满剩余空间） ----
+$txtLog = New-Object System.Windows.Forms.TextBox
+$txtLog.Dock = 'Fill'
+$txtLog.Multiline = $true
+$txtLog.ReadOnly = $true
+$txtLog.ScrollBars = 'Vertical'
+$txtLog.Font = New-Object System.Drawing.Font('Consolas', 9)
+$txtLog.BackColor = [System.Drawing.Color]::White
+$txtLog.Margin = New-Object System.Windows.Forms.Padding(0)
+$root.Controls.Add($txtLog, 0, 5)
+
+function Add-Log {
+    param([string]$Message)
+    $stamp = Get-Date -Format 'HH:mm:ss'
+    $txtLog.AppendText('[' + $stamp + '] ' + $Message + [Environment]::NewLine)
+    $txtLog.SelectionStart = $txtLog.TextLength
+    $txtLog.ScrollToCaret()
+}
+
+function Update-View {
+    $setting = Get-HvSetting
+    $rt = Get-RuntimeInfo
+
+    if ($null -eq $setting) {
+        $lblState.Text = '当前：无法读取（需要管理员权限）'
+        $lblState.ForeColor = [System.Drawing.Color]::Firebrick
+    } elseif ($setting -eq 'off') {
+        $lblState.Text = '当前：虚拟化已关闭（三角洲模式）'
+        $lblState.ForeColor = [System.Drawing.Color]::FromArgb(196, 106, 0)
+    } else {
+        $lblState.Text = '当前：虚拟化已开启（Docker 模式）'
+        $lblState.ForeColor = [System.Drawing.Color]::FromArgb(21, 128, 61)
+    }
+
+    $rawText = '?'
+    if ($null -ne $setting) {
+        if ([string]::IsNullOrEmpty($setting)) { $rawText = '未设置（默认 auto）' } else { $rawText = $setting }
+    }
+    $lblBcd.Text = 'BCD: hypervisorlaunchtype = ' + $rawText
+
+    $hvText = if ($rt.HypervisorPresent) { 'hypervisor 正在运行' } else { 'hypervisor 未加载' }
+    $dkText = if ($rt.DockerRunning) { 'Docker Desktop 运行中' } else { 'Docker Desktop 未运行' }
+    $lblRuntime.Text = '实际: ' + $hvText + '   |   ' + $dkText
+
+    $mismatch = $false
+    if ($null -ne $setting) {
+        if ($setting -eq 'off' -and $rt.HypervisorPresent) { $mismatch = $true }
+        if (($setting -eq 'auto' -or $setting -eq '') -and -not $rt.HypervisorPresent) { $mismatch = $true }
+    }
+    if ($mismatch) {
+        $lblRuntime.Text = $lblRuntime.Text + '   ← 需重启生效'
+        $lblRuntime.ForeColor = [System.Drawing.Color]::FromArgb(196, 106, 0)
+    } else {
+        $lblRuntime.ForeColor = [System.Drawing.Color]::DimGray
+    }
+
+    $note = Read-StateNote
+    if ([string]::IsNullOrEmpty($note)) { $lblNote.Text = '' } else { $lblNote.Text = '上次操作: ' + $note }
+}
+
+function Apply-Setting {
+    param([string]$Target, [string]$HumanName)
+
+    $rt = Get-RuntimeInfo
+
+    if ($Target -eq 'off' -and $rt.DockerRunning) {
+        $warn = [System.Windows.Forms.MessageBox]::Show(
+            'Docker Desktop 正在运行。关闭 hypervisor 后，重启时 Docker 将无法启动。' + [Environment]::NewLine + [Environment]::NewLine + '继续吗？',
+            '确认', 'YesNo', 'Warning')
+        if ($warn -ne 'Yes') { Add-Log '已取消操作。'; return }
+    }
+
+    Add-Log ('正在设置 hypervisorlaunchtype = ' + $Target + ' ...')
+    $result = Set-HvSetting -Value $Target
+
+    if (-not $result.Success) {
+        Add-Log ('设置失败 (exit ' + $result.ExitCode + ')：' + $result.Output)
+        [System.Windows.Forms.MessageBox]::Show('设置失败，请查看日志。', '失败', 'OK', 'Error') | Out-Null
+        return
+    }
+
+    $after = Get-HvSetting
+    Save-StateNote -Value $Target -HumanName $HumanName
+    Add-Log ('设置成功 → ' + $HumanName + '（BCD 当前值：' + $after + '）')
+    Update-View
+
+    $ans = [System.Windows.Forms.MessageBox]::Show(
+        '设置已修改，必须重启电脑才会生效。' + [Environment]::NewLine + [Environment]::NewLine + '现在重启吗？（30 秒后自动重启，可用 shutdown /a 取消）',
+        '需要重启', 'YesNo', 'Question')
+
+    if ($ans -eq 'Yes') {
+        if (Invoke-Reboot -DelaySeconds 30) {
+            Add-Log '已计划 30 秒后重启，执行 shutdown /a 可取消。'
+        } else {
+            Add-Log '重启命令执行失败，请手动重启。'
+        }
+    } else {
+        Add-Log '已跳过重启，请稍后手动重启。'
+    }
+}
+
+$btnGame.Add_Click({
+    Apply-Setting -Target 'off' -HumanName '三角洲模式（关闭虚拟化）'
+})
+
+$btnDocker.Add_Click({
+    Apply-Setting -Target 'auto' -HumanName 'Docker 模式（开启虚拟化）'
+})
+
+$btnRefresh.Add_Click({
+    Update-View
+    Add-Log '已刷新状态。'
+})
+
+# 窗口缩放时重新计算换行宽度，保证文字始终完整可见
+$form.Add_Resize({
+    $wAvail = [int][Math]::Max(160, $form.ClientSize.Width - 4 * $pad)
+    $sz = New-Object System.Drawing.Size($wAvail, 0)
+    $lblSub.MaximumSize = $sz
+    $lblBcd.MaximumSize = $sz
+    $lblRuntime.MaximumSize = $sz
+})
+
+$form.Add_Shown({
+    Add-Log '工具已启动（管理员权限）。'
+    $s = Get-HvSetting
+    $shown = '(未设置/默认 auto)'
+    if (-not [string]::IsNullOrEmpty($s)) { $shown = $s }
+    Add-Log ('当前 BCD: hypervisorlaunchtype = ' + $shown)
+    Update-View
+})
+
+# 隐藏背后的控制台窗口，让 GUI 看起来像一个独立程序
+try {
+    if (-not ('ConsoleHider' -as [type])) {
+        Add-Type -TypeDefinition @'
+using System;
+using System.Runtime.InteropServices;
+public class ConsoleHider {
+    [DllImport("kernel32.dll")] public static extern IntPtr GetConsoleWindow();
+    [DllImport("user32.dll")] public static extern bool ShowWindow(IntPtr hWnd, int nCmdShow);
+}
+'@ -ErrorAction SilentlyContinue
+    }
+    $hWnd = [ConsoleHider]::GetConsoleWindow()
+    if ($hWnd -ne [IntPtr]::Zero) { [ConsoleHider]::ShowWindow($hWnd, 0) | Out-Null }
+} catch { }
+
+[void]$form.ShowDialog()
