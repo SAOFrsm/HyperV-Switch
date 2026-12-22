@@ -20,8 +20,8 @@ Windows 的 BCD 里有一个 `hypervisorlaunchtype` 设置，但两个需求正�
 
 | 文件 | 大小 | 说明 |
 | --- | --- | --- |
-| **[HyperV-Switch.exe](https://github.com/SAOFrsm/HyperV-Switch/releases/latest/download/HyperV-Switch.exe)** | 85.0 KB | 推荐，双击就用（会弹 UAC） |
-| **[HyperV-Switch-Single.cmd](https://github.com/SAOFrsm/HyperV-Switch/releases/latest/download/HyperV-Switch-Single.cmd)** | 50.2 KB | 单文件脚本版，效果相同 |
+| **[HyperV-Switch.exe](https://github.com/SAOFrsm/HyperV-Switch/releases/latest/download/HyperV-Switch.exe)** | 90 KB | 推荐，双击就用（会弹 UAC） |
+| **[HyperV-Switch-Single.cmd](https://github.com/SAOFrsm/HyperV-Switch/releases/latest/download/HyperV-Switch-Single.cmd)** | 59.1 KB | 单文件脚本版，效果相同 |
 
 也可以直接在本页点 [HyperV-Switch.exe](HyperV-Switch.exe) 后按 **Download raw file** 下载。
 
@@ -37,6 +37,15 @@ Windows 的 BCD 里有一个 `hypervisorlaunchtype` 设置，但两个需求正�
 切换后**必须重启**才生效。
 
 ![screenshot](docs/screenshot.png)
+
+### 莱茵主题配色（v1.2.0）
+
+界面换成了《明日方舟》**莱茵生命**风格：
+
+- **强调色**：莱茵橙 `#e46f24`（深色用 `#f0893e`）——选中 tab 的橙色下划线、三角洲模式按钮、状态强调
+- **生命绿** `#5f9420` —— Docker 模式按钮（与莱茵橙成对使用）
+- **底色**：暖白 `#fbfaf7`（浅色）/ 暖炭黑 `#1d1c1a`（深色），**跟随 Windows 的浅色 / 深色设置**
+- **造型**：小圆角改切角（chamfer）——状态面板切角，深色标题栏与深色滚动条
 
 ### v1.1.0 新增：ACE / CPU 检测
 
@@ -126,15 +135,15 @@ powershell -ExecutionPolicy Bypass -File src\build.ps1
 
 输出 `HyperV-Switch.exe` 与 `HyperV-Switch-Single.cmd`，不需要装 Visual Studio。
 
-## SHA-256（v1.1.0）
+## SHA-256（v1.2.0）
 
 ```
-0BBD26A20AD042C315EDF59D7C0D6382E652093FF37057F3019024494F878503  HyperV-Switch.exe
-68FBA4D8BE0F3AA5BF9A820163E0CCA58B13835A7354EC8CE7BDD49AF2C2BB3B  HyperV-Switch-Single.cmd
-70765C506AEF2E05C2CD664992832720811349C3B917897E81B5E61C3CEE4C26  src/HyperV-Switch.ps1
+BA871667A327F4FD9CB09333E8291A2C46780041D10CE2AECCCA004BFCE8DEE6  HyperV-Switch.exe
+8ACB4618AFD2F757FCF37A1F5396367397F95E7823BCD4ED1FEDEE55F2B5729F  HyperV-Switch-Single.cmd
+74B3CB8B3234DD3CE0053353B7A0ABC15275470A1EE42B3FEA21A1BE53570A26  src/HyperV-Switch.ps1
 ```
 
-> 以上是 v1.1.0 Release 附件的哈希。自行运行 `src/build.ps1` 重新编译出来的 exe 会因 PE 时间戳不同而哈希不同，属于正常现象；内嵌的脚本载荷应与 `src/HyperV-Switch.ps1` 一致。
+> 以上是 v1.2.0 Release 附件的哈希。自行运行 `src/build.ps1` 重新编译出来的 exe 会因 PE 时间戳不同而哈希不同，属于正常现象；内嵌的脚本载荷应与 `src/HyperV-Switch.ps1` 一致。
 
 ## License
 

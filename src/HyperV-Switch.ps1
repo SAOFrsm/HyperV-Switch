@@ -409,7 +409,55 @@ $form.AutoScaleMode = [System.Windows.Forms.AutoScaleMode]::None
 $form.StartPosition = 'CenterScreen'
 $form.FormBorderStyle = 'Sizable'
 $form.MaximizeBox = $false
-$form.BackColor = [System.Drawing.Color]::FromArgb(248, 249, 251)
+# ---------------------------------------------------------------
+# 莱茵生命主题配色（Rhine Lab / 明日方舟 莱茵生命风格）
+#   - 强调色：莱茵橙 #e46f24（深色 #f0893e）、生命绿 #5f9420、绯红 #d63a4f
+#   - 底色：暖白 #fbfaf7（浅色）/ 暖炭黑 #1d1c1a（深色），跟随系统
+#   - 造型：小圆角改切角（chamfer）
+# ---------------------------------------------------------------
+$sysLight = $true
+try {
+    $pers = Get-ItemProperty -LiteralPath 'HKCU:\Software\Microsoft\Windows\CurrentVersion\Themes\Personalize' -ErrorAction SilentlyContinue
+    if ($pers -and $null -ne $pers.AppsUseLightTheme) { $sysLight = ([int]$pers.AppsUseLightTheme -ne 0) }
+} catch { }
+
+if ($sysLight) {
+    $palHex = @{
+        Bg = '#fbfaf7'; Surface = '#ffffff'; Sunken = '#f6f5f1'; Border = '#dad7ce'
+        Ink = '#1d1c1a'; Muted = '#7d7971'
+        Accent = '#e46f24'; AccentSoft = '#fdf2ea'; AccentLine = '#f0ad7c'; AccentText = '#bd5a19'
+        Life = '#5f9420'; LifeSoft = '#f0f5e8'; LifeLine = '#a9c98a'; LifeText = '#47701a'
+        Crimson = '#d63a4f'
+    }
+} else {
+    $palHex = @{
+        Bg = '#1d1c1a'; Surface = '#252422'; Sunken = '#171715'; Border = '#383632'
+        Ink = '#e8e6df'; Muted = '#949087'
+        Accent = '#f0893e'; AccentSoft = '#3b2619'; AccentLine = '#9a4714'; AccentText = '#f0ad7c'
+        Life = '#8fbf4f'; LifeSoft = '#27301a'; LifeLine = '#4d6b2a'; LifeText = '#a9cd7e'
+        Crimson = '#e2687a'
+    }
+}
+$c = @{}
+foreach ($pk in $palHex.Keys) { $c[$pk] = [System.Drawing.ColorTranslator]::FromHtml($palHex[$pk]) }
+
+# 切角矩形（Rhine 主题的 chamfer 造型）
+function New-ChamferPoints {
+    param([int]$w, [int]$h, [int]$cut)
+    return @(
+        (New-Object System.Drawing.Point($cut, 0)),
+        (New-Object System.Drawing.Point(($w - $cut), 0)),
+        (New-Object System.Drawing.Point($w, $cut)),
+        (New-Object System.Drawing.Point($w, ($h - $cut))),
+        (New-Object System.Drawing.Point(($w - $cut), $h)),
+        (New-Object System.Drawing.Point($cut, $h)),
+        (New-Object System.Drawing.Point(0, ($h - $cut))),
+        (New-Object System.Drawing.Point(0, $cut))
+    )
+}
+
+$form.BackColor = $c.Bg
+$form.ForeColor = $c.Ink
 
 # 统一尺寸单位：u = 当前字体行高（随系统 DPI 自动变化，所有间距都按它算）
 $u   = [int][Math]::Max(16, $form.Font.Height)
@@ -427,6 +475,15 @@ $form.MinimumSize = New-Object System.Drawing.Size([int]($formW * 0.70), [int]($
 # ---- 顶层选项卡：虚拟化切换 / ACE + CPU 检测 ----
 $tabs = New-Object System.Windows.Forms.TabControl
 $tabs.Dock = 'Fill'
+$tabs.DrawMode = [System.Windows.Forms.TabDrawMode]::OwnerDrawFixed
+$tabs.SizeMode = [System.Windows.Forms.TabSizeMode]::Fixed
+$tabW = 0
+foreach ($tt in @('虚拟化切换', 'ACE / CPU 检测')) {
+    $mw = [System.Windows.Forms.TextRenderer]::MeasureText($tt, $tabs.Font).Width
+    if ($mw -gt $tabW) { $tabW = $mw }
+}
+$tabs.ItemSize = New-Object System.Drawing.Size([int]($tabW + 2 * $pad), [int]($u * 1.9))
+$tabs.BackColor = $c.Bg
 
 $tabMain = New-Object System.Windows.Forms.TabPage
 $tabMain.Text = '虚拟化切换'
@@ -439,6 +496,49 @@ $tabDiag.BackColor = $form.BackColor
 $tabs.Controls.Add($tabMain)
 $tabs.Controls.Add($tabDiag)
 $form.Controls.Add($tabs)
+
+# 莱茵风 tab：选中项 莱茵橙 文字 + 底部橙线
+$tabs.Add_DrawItem({
+    param($sender, $ev)
+    $g = $ev.Graphics
+    $idx = $ev.Index
+    if ($idx -lt 0 -or $idx -ge $tabs.TabPages.Count) { return }
+    $selected = ($tabs.SelectedIndex -eq $idx)
+    $bgc = if ($selected) { $c.Surface } else { $c.Bg }
+    $fgc = if ($selected) { $c.Accent } else { $c.Muted }
+    $br = New-Object System.Drawing.SolidBrush($bgc)
+    $g.FillRectangle($br, $ev.Bounds)
+    $br.Dispose()
+    if ($selected) {
+        $lineH = [Math]::Max(2, [int]($u * 0.16))
+        $lb = New-Object System.Drawing.SolidBrush($c.Accent)
+        $g.FillRectangle($lb, $ev.Bounds.Left, $ev.Bounds.Bottom - $lineH, $ev.Bounds.Width, $lineH)
+        $lb.Dispose()
+    }
+    $sf = New-Object System.Drawing.StringFormat
+    $sf.Alignment = [System.Drawing.StringAlignment]::Center
+    $sf.LineAlignment = [System.Drawing.StringAlignment]::Center
+    $tb = New-Object System.Drawing.SolidBrush($fgc)
+    $rect = New-Object System.Drawing.RectangleF($ev.Bounds.Left, $ev.Bounds.Top, $ev.Bounds.Width, ($ev.Bounds.Height - 2))
+    $g.DrawString($tabs.TabPages[$idx].Text, $tabs.Font, $tb, $rect, $sf)
+    $tb.Dispose()
+})
+$tabs.Add_SelectedIndexChanged({ $tabs.Invalidate() })
+# OwnerDraw 只画 tab 本身；把最后一个 tab 右侧的默认浅色条也涂成主题底色
+# OwnerDraw 只画 tab 本身；用同色图层盖住最后一个 tab 右侧的默认浅色条
+$tabStripCover = New-Object System.Windows.Forms.Panel
+$tabStripCover.BackColor = $c.Bg
+$tabStripCover.TabStop = $false
+$form.Controls.Add($tabStripCover)
+$tabStripCover.BringToFront()
+
+function Update-TabStripCover {
+    $used = $tabs.ItemSize.Width * $tabs.TabPages.Count
+    $tabStripCover.Left = $tabs.Left + $used
+    $tabStripCover.Top = $tabs.Top
+    $tabStripCover.Height = $tabs.ItemSize.Height
+    $tabStripCover.Width = [Math]::Max(0, $tabs.Width - $used)
+}
 
 # ---- 根布局：6 行，最后一行（日志）自适应占满剩余空间 ----
 $root = New-Object System.Windows.Forms.TableLayoutPanel
@@ -466,7 +566,7 @@ $root.Controls.Add($lblTitle, 0, 0)
 # ---- 第 1 行：说明文字（自动换行，随窗口宽度变化） ----
 $lblSub = New-Object System.Windows.Forms.Label
 $lblSub.Text = '三角洲等 ACE 反作弊游戏需要关闭；Docker Desktop (WSL2) 需要开启。两者互斥，切换后必须重启电脑才会生效。'
-$lblSub.ForeColor = [System.Drawing.Color]::DimGray
+$lblSub.ForeColor = $c.Muted
 $lblSub.AutoSize = $true
 $lblSub.MaximumSize = New-Object System.Drawing.Size([int]($formW - 4 * $pad), 0)
 $lblSub.Margin = New-Object System.Windows.Forms.Padding(0, 0, 0, $pad)
@@ -476,8 +576,24 @@ $root.Controls.Add($lblSub, 0, 1)
 $panel = New-Object System.Windows.Forms.Panel
 $panel.Dock = 'Fill'
 $panel.AutoSize = $true
-$panel.BackColor = [System.Drawing.Color]::White
-$panel.BorderStyle = 'FixedSingle'
+$panel.BackColor = $c.Surface
+$panel.BorderStyle = 'None'
+$panel.Add_Paint({
+    param($sender, $ev)
+    $cp = [int]($u * 0.55)
+    $pts = New-ChamferPoints $panel.Width $panel.Height $cp
+    $pen = New-Object System.Drawing.Pen($c.Border, 1)
+    $ev.Graphics.DrawPolygon($pen, [System.Drawing.Point[]]$pts)
+    $pen.Dispose()
+})
+$panel.Add_Resize({
+    $cp = [int]($u * 0.55)
+    if ($panel.Width -gt (2 * $cp) -and $panel.Height -gt (2 * $cp)) {
+        $gp = New-Object System.Drawing.Drawing2D.GraphicsPath
+        $gp.AddPolygon([System.Drawing.Point[]](New-ChamferPoints $panel.Width $panel.Height $cp))
+        $panel.Region = $gp
+    }
+})
 $panel.Padding = New-Object System.Windows.Forms.Padding($pad)
 $panel.Margin = New-Object System.Windows.Forms.Padding(0, 0, 0, $pad)
 $root.Controls.Add($panel, 0, 2)
@@ -500,14 +616,14 @@ $lblState.Margin = New-Object System.Windows.Forms.Padding(0, 0, 0, [int]($u * 0
 $panelLayout.Controls.Add($lblState, 0, 0)
 
 $lblBcd = New-Object System.Windows.Forms.Label
-$lblBcd.ForeColor = [System.Drawing.Color]::DimGray
+$lblBcd.ForeColor = $c.Muted
 $lblBcd.AutoSize = $true
 $lblBcd.MaximumSize = New-Object System.Drawing.Size([int]($formW - 4 * $pad), 0)
 $lblBcd.Margin = New-Object System.Windows.Forms.Padding(0)
 $panelLayout.Controls.Add($lblBcd, 0, 1)
 
 $lblRuntime = New-Object System.Windows.Forms.Label
-$lblRuntime.ForeColor = [System.Drawing.Color]::DimGray
+$lblRuntime.ForeColor = $c.Muted
 $lblRuntime.AutoSize = $true
 $lblRuntime.MaximumSize = New-Object System.Drawing.Size([int]($formW - 4 * $pad), 0)
 $lblRuntime.Margin = New-Object System.Windows.Forms.Padding(0)
@@ -530,7 +646,7 @@ $btnGame = New-Object System.Windows.Forms.Button
 $btnGame.Text = '关闭虚拟化 → 三角洲模式'
 $btnGame.Font = $btnFont
 $btnGame.Dock = 'Fill'
-$btnGame.BackColor = [System.Drawing.Color]::FromArgb(255, 243, 232)
+$btnGame.BackColor = $c.AccentSoft
 $btnGame.Margin = New-Object System.Windows.Forms.Padding(0, 0, [int]($pad / 2), 0)
 $btnRow.Controls.Add($btnGame, 0, 0)
 
@@ -538,7 +654,7 @@ $btnDocker = New-Object System.Windows.Forms.Button
 $btnDocker.Text = '开启虚拟化 → Docker 模式'
 $btnDocker.Font = $btnFont
 $btnDocker.Dock = 'Fill'
-$btnDocker.BackColor = [System.Drawing.Color]::FromArgb(232, 245, 236)
+$btnDocker.BackColor = $c.LifeSoft
 $btnDocker.Margin = New-Object System.Windows.Forms.Padding([int]($pad / 2), 0, 0, 0)
 $btnRow.Controls.Add($btnDocker, 1, 0)
 
@@ -559,7 +675,7 @@ $row4.Controls.Add($btnRefresh)
 $lblNote = New-Object System.Windows.Forms.Label
 $lblNote.Text = ''
 $lblNote.AutoSize = $true
-$lblNote.ForeColor = [System.Drawing.Color]::DimGray
+$lblNote.ForeColor = $c.Muted
 $lblNote.Margin = New-Object System.Windows.Forms.Padding(0, [int]($u * 0.5), 0, 0)
 $row4.Controls.Add($lblNote)
 
@@ -570,7 +686,8 @@ $txtLog.Multiline = $true
 $txtLog.ReadOnly = $true
 $txtLog.ScrollBars = 'Vertical'
 $txtLog.Font = New-Object System.Drawing.Font('Consolas', 9)
-$txtLog.BackColor = [System.Drawing.Color]::White
+$txtLog.BackColor = $c.Sunken
+$txtLog.ForeColor = $c.Ink
 $txtLog.Margin = New-Object System.Windows.Forms.Padding(0)
 $root.Controls.Add($txtLog, 0, 5)
 
@@ -624,6 +741,44 @@ $btnOpenAce.AutoSize = $true
 $btnOpenAce.Margin = New-Object System.Windows.Forms.Padding(0, 0, $pad, 0)
 $diagFlow.Controls.Add($btnOpenAce)
 
+# ---- 莱茵主题按钮样式（accent = 三角洲 / life = Docker / ghost = 普通） ----
+function Set-RhineButton {
+    param($btn, [string]$Tone = 'ghost')
+    $btn.FlatStyle = [System.Windows.Forms.FlatStyle]::Flat
+    $btn.UseVisualStyleBackColor = $false
+    $btn.FlatAppearance.BorderSize = 1
+    switch ($Tone) {
+        'accent' {
+            $btn.BackColor = $c.AccentSoft
+            $btn.ForeColor = $c.AccentText
+            $btn.FlatAppearance.BorderColor = $c.AccentLine
+            $btn.FlatAppearance.MouseOverBackColor = $c.AccentSoft
+            $btn.FlatAppearance.MouseDownBackColor = $c.Surface
+        }
+        'life' {
+            $btn.BackColor = $c.LifeSoft
+            $btn.ForeColor = $c.LifeText
+            $btn.FlatAppearance.BorderColor = $c.LifeLine
+            $btn.FlatAppearance.MouseOverBackColor = $c.LifeSoft
+            $btn.FlatAppearance.MouseDownBackColor = $c.Surface
+        }
+        default {
+            $btn.BackColor = $c.Surface
+            $btn.ForeColor = $c.Ink
+            $btn.FlatAppearance.BorderColor = $c.Border
+            $btn.FlatAppearance.MouseOverBackColor = $c.Sunken
+            $btn.FlatAppearance.MouseDownBackColor = $c.Bg
+        }
+    }
+}
+
+Set-RhineButton $btnGame 'accent'
+Set-RhineButton $btnDocker 'life'
+Set-RhineButton $btnRefresh
+Set-RhineButton $btnDiagRefresh
+Set-RhineButton $btnAceGuide
+Set-RhineButton $btnOpenAce
+
 $lblCpuTitle = New-Object System.Windows.Forms.Label
 $lblCpuTitle.Text = 'CPU 虚拟化状态'
 $lblCpuTitle.Font = New-Object System.Drawing.Font('Microsoft YaHei UI', 12, [System.Drawing.FontStyle]::Bold)
@@ -639,7 +794,7 @@ $diagRoot.Controls.Add($lblCpuBody, 0, 4)
 
 $lblDiagHint = New-Object System.Windows.Forms.Label
 $lblDiagHint.Text = '提示：ACE 只在启动游戏时工作，平时服务 / 驱动处于停止状态是正常的。'
-$lblDiagHint.ForeColor = [System.Drawing.Color]::DimGray
+$lblDiagHint.ForeColor = $c.Muted
 $lblDiagHint.AutoSize = $true
 $lblDiagHint.Margin = New-Object System.Windows.Forms.Padding(0, $pad, 0, 0)
 $diagRoot.Controls.Add($lblDiagHint, 0, 5)
@@ -658,13 +813,13 @@ function Update-View {
 
     if ($null -eq $setting) {
         $lblState.Text = '当前：无法读取（需要管理员权限）'
-        $lblState.ForeColor = [System.Drawing.Color]::Firebrick
+        $lblState.ForeColor = $c.Crimson
     } elseif ($setting -eq 'off') {
         $lblState.Text = '当前：虚拟化已关闭（三角洲模式）'
-        $lblState.ForeColor = [System.Drawing.Color]::FromArgb(196, 106, 0)
+        $lblState.ForeColor = $c.Accent
     } else {
         $lblState.Text = '当前：虚拟化已开启（Docker 模式）'
-        $lblState.ForeColor = [System.Drawing.Color]::FromArgb(21, 128, 61)
+        $lblState.ForeColor = $c.Life
     }
 
     $rawText = '?'
@@ -684,9 +839,9 @@ function Update-View {
     }
     if ($mismatch) {
         $lblRuntime.Text = $lblRuntime.Text + '   ← 需重启生效'
-        $lblRuntime.ForeColor = [System.Drawing.Color]::FromArgb(196, 106, 0)
+        $lblRuntime.ForeColor = $c.Accent
     } else {
-        $lblRuntime.ForeColor = [System.Drawing.Color]::DimGray
+        $lblRuntime.ForeColor = $c.Muted
     }
 
     $note = Read-StateNote
@@ -802,6 +957,7 @@ $btnAceGuide.Add_Click({
 
 # 窗口缩放时重新计算换行宽度，保证文字始终完整可见
 $form.Add_Resize({
+    Update-TabStripCover
     $wAvail = [int][Math]::Max(160, $form.ClientSize.Width - 4 * $pad)
     $sz = New-Object System.Drawing.Size($wAvail, 0)
     $lblSub.MaximumSize = $sz
@@ -812,12 +968,45 @@ $form.Add_Resize({
 })
 
 $form.Add_Shown({
+    Update-TabStripCover
+    if (-not $sysLight) {
+        try {
+            if (-not ('RhineDark' -as [type])) {
+                Add-Type -TypeDefinition @'
+using System;
+using System.Runtime.InteropServices;
+public class RhineDark {
+    [DllImport("dwmapi.dll")] public static extern int DwmSetWindowAttribute(IntPtr hwnd, int attr, ref int attrValue, int attrSize);
+    [DllImport("uxtheme.dll", CharSet=CharSet.Unicode)] public static extern int SetWindowTheme(IntPtr hWnd, string pszSubAppName, string pszSubIdList);
+    public static void DarkScroll(IntPtr h) { SetWindowTheme(h, "DarkMode_Explorer", null); }
+}
+'@ -ErrorAction SilentlyContinue
+            }
+            $dv = 1
+            [RhineDark]::DwmSetWindowAttribute($form.Handle, 20, [ref]$dv, 4) | Out-Null
+            [RhineDark]::DarkScroll($txtLog.Handle) | Out-Null
+        } catch { }
+    }
     Add-Log '工具已启动（管理员权限）。'
     $s = Get-HvSetting
     $shown = '(未设置/默认 auto)'
     if (-not [string]::IsNullOrEmpty($s)) { $shown = $s }
     Add-Log ('当前 BCD: hypervisorlaunchtype = ' + $shown)
     Update-View
+    # 日志内容出现后滚动条才创建，这里再套一次深色主题
+    if (-not $sysLight) {
+        try { [RhineDark]::DarkScroll($txtLog.Handle) | Out-Null } catch { }
+        $tmDark = New-Object System.Windows.Forms.Timer
+        $tmDark.Interval = 800
+        $tmDark.Add_Tick({
+            $tmDark.Stop()
+            try {
+                [RhineDark]::DarkScroll($txtLog.Handle) | Out-Null
+                $txtLog.Invalidate()
+            } catch { }
+        })
+        $tmDark.Start()
+    }
 })
 
 # 隐藏背后的控制台窗口，让 GUI 看起来像一个独立程序
