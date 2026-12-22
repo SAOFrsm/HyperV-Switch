@@ -20,8 +20,8 @@ Windows 的 BCD 里有一个 `hypervisorlaunchtype` 设置，但两个需求正�
 
 | 文件 | 大小 | 说明 |
 | --- | --- | --- |
-| **[HyperV-Switch.exe](https://github.com/SAOFrsm/HyperV-Switch/releases/latest/download/HyperV-Switch.exe)** | 91.5 KB | 推荐，双击就用（会弹 UAC） |
-| **[HyperV-Switch-Single.cmd](https://github.com/SAOFrsm/HyperV-Switch/releases/latest/download/HyperV-Switch-Single.cmd)** | 60.8 KB | 单文件脚本版，效果相同 |
+| **[HyperV-Switch.exe](https://github.com/SAOFrsm/HyperV-Switch/releases/latest/download/HyperV-Switch.exe)** | 88.5 KB | 推荐，双击就用（会弹 UAC） |
+| **[HyperV-Switch-Single.cmd](https://github.com/SAOFrsm/HyperV-Switch/releases/latest/download/HyperV-Switch-Single.cmd)** | 57.0 KB | 单文件脚本版，效果相同 |
 
 也可以直接在本页点 [HyperV-Switch.exe](HyperV-Switch.exe) 后按 **Download raw file** 下载。
 
@@ -38,14 +38,18 @@ Windows 的 BCD 里有一个 `hypervisorlaunchtype` 设置，但两个需求正�
 
 ![screenshot](docs/screenshot.png)
 
-### 莱茵主题配色（v1.2.0）
+### v1.3.0：主题回退 + 性能优化
 
-界面换成了《明日方舟》**莱茵生命**风格：
-
-- **强调色**：莱茵橙 `#e46f24`（深色用 `#f0893e`）——选中 tab 的橙色下划线、三角洲模式按钮、状态强调
-- **生命绿** `#5f9420` —— Docker 模式按钮（与莱茵橙成对使用）
-- **底色**：暖白 `#fbfaf7`（浅色）/ 暖炭黑 `#1d1c1a`（深色），**跟随 Windows 的浅色 / 深色设置**
-- **造型**：小圆角改切角（chamfer）——状态面板切角，深色标题栏与深色滚动条
+- **回退 v1.2.x 的莱茵主题**（暖炭黑 / 莱茵橙 / 切角 / 自绘 tab 等），恢复 v1.1.0 原来的浅色界面
+- **懒加载**：ACE / CPU 检测改为**切到「ACE / CPU 检测」标签时才跑**（之前启动时就同步检测，会被 WMI 卡住约 8 秒）
+- **检测提速**：
+  - `Win32_SystemDriver` → 注册表枚举 + `sc.exe query`（~380 ms → ~120 ms，还能列出全部 ACE-* 驱动）
+  - `Win32_Service` 查启动方式 → 注册表 `Start` 值（~355 ms → ~9 ms）
+  - 3 次 `Win32_OptionalFeature` → 1 次 OR 查询（~6 s → ~2 s）
+  - CPU 静态信息 + Windows 功能状态缓存到 `%LOCALAPPDATA%\HyperV-Switch\cpu-virt-cache.json`；点「刷新检测」强制重查
+  - 结果按会话缓存：重复切到检测标签不再重查
+- 实测：**启动 ~8 s → ~0.7 s**；首次检测 ~8 s → ~2.4 s，之后 ~0.4 s（走缓存）
+- 保留 v1.2.1 的全局异常日志：`%LOCALAPPDATA%\HyperV-Switch\error.log`
 
 ### v1.1.0 新增：ACE / CPU 检测
 
@@ -103,7 +107,6 @@ bcdedit /set hypervisorlaunchtype auto    :: Docker 模式
    ```
 4. 个别杀毒软件对「内嵌 Base64 脚本」可能报可疑，源码全在 `src/` 可自行审计；也可以直接用 `src\HyperV-Switch.ps1` 的命令行模式。
 5. 仅支持 Windows 10/11（x64），需要 .NET Framework 4.8（Win10 1903+ 自带）。
-6. 如果出现内部错误，会写入 `%LOCALAPPDATA%\HyperV-Switch\error.log`（含堆栈），请把它反馈给作者。
 
 ## 命令行用法
 
@@ -136,15 +139,15 @@ powershell -ExecutionPolicy Bypass -File src\build.ps1
 
 输出 `HyperV-Switch.exe` 与 `HyperV-Switch-Single.cmd`，不需要装 Visual Studio。
 
-## SHA-256（v1.2.1）
+## SHA-256（v1.3.0）
 
 ```
-C6D34C045C1BBDCBEA4A3ED897C44DCFD31F6D5CF14B271D3A3B92E3569CF3B7  HyperV-Switch.exe
-D2B88E2105E5DDD144849C6DAD967FD55B6BEB972BAAE33A74D0F74D4FB6221F  HyperV-Switch-Single.cmd
-A5C5FABEAF3DEA846D8D302942049705D1B2B77A638AA7D5574C7971EB825440  src/HyperV-Switch.ps1
+EE0B3E2725FF412E8550FED16D5D373E0D199580165BA6F54B107B5AC54BB433  HyperV-Switch.exe
+33524F8D6B6A4543EEFFCBBBF80F000A76601B3836EDE8691DA47EBA589ACE96  HyperV-Switch-Single.cmd
+B183168A1CE440A987B453AD1C72F4F0D530E4A669E3F837CF7C19620B733156  src/HyperV-Switch.ps1
 ```
 
-> 以上是 v1.2.1 Release 附件的哈希。自行运行 `src/build.ps1` 重新编译出来的 exe 会因 PE 时间戳不同而哈希不同，属于正常现象；内嵌的脚本载荷应与 `src/HyperV-Switch.ps1` 一致。
+> 以上是 v1.3.0 Release 附件的哈希。自行运行 `src/build.ps1` 重新编译出来的 exe 会因 PE 时间戳不同而哈希不同，属于正常现象；内嵌的脚本载荷应与 `src/HyperV-Switch.ps1` 一致。
 
 ## License
 

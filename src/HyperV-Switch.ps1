@@ -179,12 +179,36 @@ function Get-AceInfo {
     try {
         $svc = Get-Service -Name 'AntiCheatExpert Service' -ErrorAction SilentlyContinue
         if ($svc) { $info.Service = [string]$svc.Status }
-        $sc = Get-CimInstance -ClassName Win32_Service -Filter "Name='AntiCheatExpert Service'" -ErrorAction SilentlyContinue
-        if ($sc) { $info.StartMode = $sc.StartMode }
+        # 启动方式从注册表读（比 Win32_Service 的 WMI 快 ~40 倍）
+        $stVal = (Get-ItemProperty -LiteralPath 'HKLM:\SYSTEM\CurrentControlSet\Services\AntiCheatExpert Service' -Name Start -ErrorAction SilentlyContinue).Start
+        if ($null -ne $stVal) {
+            switch ([int]$stVal) {
+                0 { $info.StartMode = 'Boot' }
+                1 { $info.StartMode = 'System' }
+                2 { $info.StartMode = 'Automatic' }
+                3 { $info.StartMode = 'Manual' }
+                4 { $info.StartMode = 'Disabled' }
+            }
+        }
     } catch { }
 
     try {
-        $info.Drivers = @(Get-CimInstance -ClassName Win32_SystemDriver -ErrorAction SilentlyContinue | Where-Object { $_.Name -like 'ACE-*' } | ForEach-Object { [pscustomobject]@{ Name = $_.Name; State = [string]$_.State } })
+        # 注册表枚举 ACE-* 驱动 + sc.exe query 取状态（比 Win32_SystemDriver WMI 快很多）
+        $drvNames = @(Get-ChildItem -LiteralPath 'HKLM:\SYSTEM\CurrentControlSet\Services' -ErrorAction SilentlyContinue | Where-Object { $_.PSChildName -like 'ACE-*' } | ForEach-Object { $_.PSChildName })
+        $drvList = @()
+        foreach ($dn in $drvNames) {
+            $stateNum = -1
+            try {
+                $scOut = (& sc.exe query $dn 2>&1 | Out-String)
+                if ($scOut -match 'STATE\s*:\s*(\d+)') { $stateNum = [int]$Matches[1] }
+            } catch { }
+            $stateText = switch ($stateNum) {
+                1 { 'Stopped' } 2 { 'StartPending' } 3 { 'StopPending' } 4 { 'Running' }
+                5 { 'ContinuePending' } 6 { 'PausePending' } 7 { 'Paused' } default { 'Unknown' }
+            }
+            $drvList += [pscustomobject]@{ Name = $dn; State = $stateText }
+        }
+        $info.Drivers = $drvList
     } catch { }
 
     try {
@@ -239,28 +263,77 @@ function Format-AceReport {
     return ($lines -join $nl)
 }
 
-function Get-CpuVirtInfo {
-    $cpu = Get-CimInstance -ClassName Win32_Processor -ErrorAction SilentlyContinue | Select-Object -First 1
-    $cs  = Get-CimInstance -ClassName Win32_ComputerSystem -ErrorAction SilentlyContinue
+$script:cpuVirtCache = $null
+$CpuCacheFile = Join-Path $env:LOCALAPPDATA 'HyperV-Switch\cpu-virt-cache.json'
 
+function Get-CpuVirtInfo {
+    param([switch]$Refresh)
+
+    # 会话内缓存：静态项（CPU 型号 / 虚拟化能力 / 功能状态）不会在运行中变化
+    if (-not $Refresh -and $null -ne $script:cpuVirtCache) { return $script:cpuVirtCache }
+
+    # Hypervisor 是否加载每次实时读（Win32_ComputerSystem 很快 ~25ms）
+    $csNow = Get-CimInstance -ClassName Win32_ComputerSystem -ErrorAction SilentlyContinue
+    $hvNow = if ($csNow) { [bool]$csNow.HypervisorPresent } else { $null }
+
+    $cpuName = $null; $vt = $null; $slat = $null; $vmmon = $null
     $features = [ordered]@{}
-    foreach ($n in @('VirtualMachinePlatform', 'HypervisorPlatform', 'Microsoft-Hyper-V-All')) {
-        $state = -1
+    foreach ($n in @('VirtualMachinePlatform', 'HypervisorPlatform', 'Microsoft-Hyper-V-All')) { $features[$n] = -1 }
+
+    # 先读磁盘缓存（Windows 可选功能的 WMI 查询一次 ~2 秒）
+    $cached = $false
+    if (-not $Refresh) {
         try {
-            $ft = Get-CimInstance -ClassName Win32_OptionalFeature -Filter ("Name='" + $n + "'") -ErrorAction SilentlyContinue
-            if ($ft) { $state = [int]$ft.InstallState }
-        } catch { }
-        $features[$n] = $state
+            if (Test-Path -LiteralPath $CpuCacheFile) {
+                $cj = Get-Content -LiteralPath $CpuCacheFile -Raw -ErrorAction Stop | ConvertFrom-Json
+                if ($cj) {
+                    $cpuName = $cj.CpuName; $vt = $cj.Vt; $slat = $cj.Slat; $vmmon = $cj.VmMon
+                    foreach ($n in @('VirtualMachinePlatform', 'HypervisorPlatform', 'Microsoft-Hyper-V-All')) {
+                        $v = $cj.Features.$n
+                        if ($null -ne $v) { $features[$n] = [int]$v }
+                    }
+                    # hypervisor 运行时 WMI 的 Vt/Slat 字段会报 False（不可信）。
+                    # 如果缓存是在 hypervisor 运行时写的、而现在 hypervisor 没加载 → 缓存作废，重查。
+                    if ($null -eq $cj.HvAtSave) { $cached = $false }
+                    elseif ($cj.HvAtSave -eq $true -and -not $hvNow) { $cached = $false }
+                    else { $cached = $true }
+                }
+            }
+        } catch { $cached = $false }
     }
 
-    return [pscustomobject]@{
-        CpuName    = $(if ($cpu -and $cpu.Name) { $cpu.Name.Trim() } else { '未知' })
-        Vt         = $(if ($cpu) { $cpu.VirtualizationFirmwareEnabled } else { $null })
-        Slat       = $(if ($cpu) { $cpu.SecondLevelAddressTranslationExtensions } else { $null })
-        VmMon      = $(if ($cpu) { $cpu.VMMonitorModeExtensions } else { $null })
-        Hypervisor = $(if ($cs) { [bool]$cs.HypervisorPresent } else { $null })
+    if (-not $cached) {
+        $cpu = Get-CimInstance -ClassName Win32_Processor -Property Name,VirtualizationFirmwareEnabled,SecondLevelAddressTranslationExtensions,VMMonitorModeExtensions -ErrorAction SilentlyContinue | Select-Object -First 1
+        if ($cpu -and $cpu.Name) { $cpuName = $cpu.Name.Trim() }
+        if ($cpu) { $vt = $cpu.VirtualizationFirmwareEnabled; $slat = $cpu.SecondLevelAddressTranslationExtensions; $vmmon = $cpu.VMMonitorModeExtensions }
+
+        # 三个 Windows 功能合并成 1 次 WMI 查询（3 次 × 2s → 1 次 ≈ 2s）
+        try {
+            $fts = @(Get-CimInstance -ClassName Win32_OptionalFeature -Filter "Name='VirtualMachinePlatform' OR Name='HypervisorPlatform' OR Name='Microsoft-Hyper-V-All'" -ErrorAction SilentlyContinue)
+            foreach ($ft in $fts) {
+                if ($features.Contains($ft.Name)) { $features[$ft.Name] = [int]$ft.InstallState }
+            }
+        } catch { }
+
+        # 写入磁盘缓存（下次启动直接读，毫秒级）
+        try {
+            $cacheDir = Split-Path -Parent $CpuCacheFile
+            if (-not (Test-Path -LiteralPath $cacheDir)) { New-Item -ItemType Directory -Path $cacheDir -Force | Out-Null }
+            $saveObj = [pscustomobject]@{ Saved = (Get-Date -Format 'yyyy-MM-dd HH:mm:ss'); HvAtSave = $hvNow; CpuName = $cpuName; Vt = $vt; Slat = $slat; VmMon = $vmmon; Features = $features }
+            $saveObj | ConvertTo-Json -Depth 5 | Set-Content -LiteralPath $CpuCacheFile -Encoding UTF8
+        } catch { }
+    }
+
+    $result = [pscustomobject]@{
+        CpuName    = $(if ($cpuName) { $cpuName } else { '未知' })
+        Vt         = $vt
+        Slat       = $slat
+        VmMon      = $vmmon
+        Hypervisor = $hvNow
         Features   = $features
     }
+    $script:cpuVirtCache = $result
+    return $result
 }
 
 function Format-CpuReport {
@@ -409,55 +482,7 @@ $form.AutoScaleMode = [System.Windows.Forms.AutoScaleMode]::None
 $form.StartPosition = 'CenterScreen'
 $form.FormBorderStyle = 'Sizable'
 $form.MaximizeBox = $false
-# ---------------------------------------------------------------
-# 莱茵生命主题配色（Rhine Lab / 明日方舟 莱茵生命风格）
-#   - 强调色：莱茵橙 #e46f24（深色 #f0893e）、生命绿 #5f9420、绯红 #d63a4f
-#   - 底色：暖白 #fbfaf7（浅色）/ 暖炭黑 #1d1c1a（深色），跟随系统
-#   - 造型：小圆角改切角（chamfer）
-# ---------------------------------------------------------------
-$sysLight = $true
-try {
-    $pers = Get-ItemProperty -LiteralPath 'HKCU:\Software\Microsoft\Windows\CurrentVersion\Themes\Personalize' -ErrorAction SilentlyContinue
-    if ($pers -and $null -ne $pers.AppsUseLightTheme) { $sysLight = ([int]$pers.AppsUseLightTheme -ne 0) }
-} catch { }
-
-if ($sysLight) {
-    $palHex = @{
-        Bg = '#fbfaf7'; Surface = '#ffffff'; Sunken = '#f6f5f1'; Border = '#dad7ce'
-        Ink = '#1d1c1a'; Muted = '#7d7971'
-        Accent = '#e46f24'; AccentSoft = '#fdf2ea'; AccentLine = '#f0ad7c'; AccentText = '#bd5a19'
-        Life = '#5f9420'; LifeSoft = '#f0f5e8'; LifeLine = '#a9c98a'; LifeText = '#47701a'
-        Crimson = '#d63a4f'
-    }
-} else {
-    $palHex = @{
-        Bg = '#1d1c1a'; Surface = '#252422'; Sunken = '#171715'; Border = '#383632'
-        Ink = '#e8e6df'; Muted = '#949087'
-        Accent = '#f0893e'; AccentSoft = '#3b2619'; AccentLine = '#9a4714'; AccentText = '#f0ad7c'
-        Life = '#8fbf4f'; LifeSoft = '#27301a'; LifeLine = '#4d6b2a'; LifeText = '#a9cd7e'
-        Crimson = '#e2687a'
-    }
-}
-$c = @{}
-foreach ($pk in $palHex.Keys) { $c[$pk] = [System.Drawing.ColorTranslator]::FromHtml($palHex[$pk]) }
-
-# 切角矩形（Rhine 主题的 chamfer 造型）
-function New-ChamferPoints {
-    param([int]$w, [int]$h, [int]$cut)
-    return @(
-        (New-Object System.Drawing.Point($cut, 0)),
-        (New-Object System.Drawing.Point(($w - $cut), 0)),
-        (New-Object System.Drawing.Point($w, $cut)),
-        (New-Object System.Drawing.Point($w, ($h - $cut))),
-        (New-Object System.Drawing.Point(($w - $cut), $h)),
-        (New-Object System.Drawing.Point($cut, $h)),
-        (New-Object System.Drawing.Point(0, ($h - $cut))),
-        (New-Object System.Drawing.Point(0, $cut))
-    )
-}
-
-$form.BackColor = $c.Bg
-$form.ForeColor = $c.Ink
+$form.BackColor = [System.Drawing.Color]::FromArgb(248, 249, 251)
 
 # 统一尺寸单位：u = 当前字体行高（随系统 DPI 自动变化，所有间距都按它算）
 $u   = [int][Math]::Max(16, $form.Font.Height)
@@ -475,15 +500,6 @@ $form.MinimumSize = New-Object System.Drawing.Size([int]($formW * 0.70), [int]($
 # ---- 顶层选项卡：虚拟化切换 / ACE + CPU 检测 ----
 $tabs = New-Object System.Windows.Forms.TabControl
 $tabs.Dock = 'Fill'
-$tabs.DrawMode = [System.Windows.Forms.TabDrawMode]::OwnerDrawFixed
-$tabs.SizeMode = [System.Windows.Forms.TabSizeMode]::Fixed
-$tabW = 0
-foreach ($tt in @('虚拟化切换', 'ACE / CPU 检测')) {
-    $mw = [System.Windows.Forms.TextRenderer]::MeasureText($tt, $tabs.Font).Width
-    if ($mw -gt $tabW) { $tabW = $mw }
-}
-$tabs.ItemSize = New-Object System.Drawing.Size([int]($tabW + 2 * $pad), [int]($u * 1.9))
-$tabs.BackColor = $c.Bg
 
 $tabMain = New-Object System.Windows.Forms.TabPage
 $tabMain.Text = '虚拟化切换'
@@ -497,48 +513,20 @@ $tabs.Controls.Add($tabMain)
 $tabs.Controls.Add($tabDiag)
 $form.Controls.Add($tabs)
 
-# 莱茵风 tab：选中项 莱茵橙 文字 + 底部橙线
-$tabs.Add_DrawItem({
-    param($sender, $ev)
-    $g = $ev.Graphics
-    $idx = $ev.Index
-    if ($idx -lt 0 -or $idx -ge $tabs.TabPages.Count) { return }
-    $selected = ($tabs.SelectedIndex -eq $idx)
-    $bgc = if ($selected) { $c.Surface } else { $c.Bg }
-    $fgc = if ($selected) { $c.Accent } else { $c.Muted }
-    $br = New-Object System.Drawing.SolidBrush($bgc)
-    $g.FillRectangle($br, $ev.Bounds)
-    $br.Dispose()
-    if ($selected) {
-        $lineH = [Math]::Max(2, [int]($u * 0.16))
-        $lb = New-Object System.Drawing.SolidBrush($c.Accent)
-        $g.FillRectangle($lb, $ev.Bounds.Left, $ev.Bounds.Bottom - $lineH, $ev.Bounds.Width, $lineH)
-        $lb.Dispose()
+# ---- 懒加载：切到「ACE / CPU 检测」标签时才做检测（启动时不跑 WMI，避免卡顿） ----
+$script:diagLoaded = $false
+$tabs.Add_SelectedIndexChanged({
+    if ($tabs.SelectedIndex -eq 1 -and -not $script:diagLoaded) {
+        $script:diagLoaded = $true
+        $lblAceBody.Text = '正在检测 ACE 反作弊状态 …'
+        $lblCpuBody.Text = '正在检测 CPU 虚拟化状态 …'
+        $form.Refresh()
+        $swDiag = [System.Diagnostics.Stopwatch]::StartNew()
+        Update-DiagView
+        $swDiag.Stop()
+        Add-Log ('ACE / CPU 检测完成（' + [Math]::Round($swDiag.Elapsed.TotalSeconds, 1) + ' 秒）')
     }
-    $sf = New-Object System.Drawing.StringFormat
-    $sf.Alignment = [System.Drawing.StringAlignment]::Center
-    $sf.LineAlignment = [System.Drawing.StringAlignment]::Center
-    $tb = New-Object System.Drawing.SolidBrush($fgc)
-    $rect = New-Object System.Drawing.RectangleF($ev.Bounds.Left, $ev.Bounds.Top, $ev.Bounds.Width, ($ev.Bounds.Height - 2))
-    $g.DrawString($tabs.TabPages[$idx].Text, $tabs.Font, $tb, $rect, $sf)
-    $tb.Dispose()
 })
-$tabs.Add_SelectedIndexChanged({ $tabs.Invalidate() })
-# OwnerDraw 只画 tab 本身；把最后一个 tab 右侧的默认浅色条也涂成主题底色
-# OwnerDraw 只画 tab 本身；用同色图层盖住最后一个 tab 右侧的默认浅色条
-$tabStripCover = New-Object System.Windows.Forms.Panel
-$tabStripCover.BackColor = $c.Bg
-$tabStripCover.TabStop = $false
-$form.Controls.Add($tabStripCover)
-$tabStripCover.BringToFront()
-
-function Update-TabStripCover {
-    $used = $tabs.ItemSize.Width * $tabs.TabPages.Count
-    $tabStripCover.Left = $tabs.Left + $used
-    $tabStripCover.Top = $tabs.Top
-    $tabStripCover.Height = $tabs.ItemSize.Height
-    $tabStripCover.Width = [Math]::Max(0, $tabs.Width - $used)
-}
 
 # ---- 根布局：6 行，最后一行（日志）自适应占满剩余空间 ----
 $root = New-Object System.Windows.Forms.TableLayoutPanel
@@ -566,7 +554,7 @@ $root.Controls.Add($lblTitle, 0, 0)
 # ---- 第 1 行：说明文字（自动换行，随窗口宽度变化） ----
 $lblSub = New-Object System.Windows.Forms.Label
 $lblSub.Text = '三角洲等 ACE 反作弊游戏需要关闭；Docker Desktop (WSL2) 需要开启。两者互斥，切换后必须重启电脑才会生效。'
-$lblSub.ForeColor = $c.Muted
+$lblSub.ForeColor = [System.Drawing.Color]::DimGray
 $lblSub.AutoSize = $true
 $lblSub.MaximumSize = New-Object System.Drawing.Size([int]($formW - 4 * $pad), 0)
 $lblSub.Margin = New-Object System.Windows.Forms.Padding(0, 0, 0, $pad)
@@ -576,24 +564,8 @@ $root.Controls.Add($lblSub, 0, 1)
 $panel = New-Object System.Windows.Forms.Panel
 $panel.Dock = 'Fill'
 $panel.AutoSize = $true
-$panel.BackColor = $c.Surface
-$panel.BorderStyle = 'None'
-$panel.Add_Paint({
-    param($sender, $ev)
-    $cp = [int]($u * 0.55)
-    $pts = New-ChamferPoints $panel.Width $panel.Height $cp
-    $pen = New-Object System.Drawing.Pen($c.Border, 1)
-    $ev.Graphics.DrawPolygon($pen, [System.Drawing.Point[]]$pts)
-    $pen.Dispose()
-})
-$panel.Add_Resize({
-    $cp = [int]($u * 0.55)
-    if ($panel.Width -gt (2 * $cp) -and $panel.Height -gt (2 * $cp)) {
-        $gp = New-Object System.Drawing.Drawing2D.GraphicsPath
-        $gp.AddPolygon([System.Drawing.Point[]](New-ChamferPoints $panel.Width $panel.Height $cp))
-        $panel.Region = $gp
-    }
-})
+$panel.BackColor = [System.Drawing.Color]::White
+$panel.BorderStyle = 'FixedSingle'
 $panel.Padding = New-Object System.Windows.Forms.Padding($pad)
 $panel.Margin = New-Object System.Windows.Forms.Padding(0, 0, 0, $pad)
 $root.Controls.Add($panel, 0, 2)
@@ -616,14 +588,14 @@ $lblState.Margin = New-Object System.Windows.Forms.Padding(0, 0, 0, [int]($u * 0
 $panelLayout.Controls.Add($lblState, 0, 0)
 
 $lblBcd = New-Object System.Windows.Forms.Label
-$lblBcd.ForeColor = $c.Muted
+$lblBcd.ForeColor = [System.Drawing.Color]::DimGray
 $lblBcd.AutoSize = $true
 $lblBcd.MaximumSize = New-Object System.Drawing.Size([int]($formW - 4 * $pad), 0)
 $lblBcd.Margin = New-Object System.Windows.Forms.Padding(0)
 $panelLayout.Controls.Add($lblBcd, 0, 1)
 
 $lblRuntime = New-Object System.Windows.Forms.Label
-$lblRuntime.ForeColor = $c.Muted
+$lblRuntime.ForeColor = [System.Drawing.Color]::DimGray
 $lblRuntime.AutoSize = $true
 $lblRuntime.MaximumSize = New-Object System.Drawing.Size([int]($formW - 4 * $pad), 0)
 $lblRuntime.Margin = New-Object System.Windows.Forms.Padding(0)
@@ -646,7 +618,7 @@ $btnGame = New-Object System.Windows.Forms.Button
 $btnGame.Text = '关闭虚拟化 → 三角洲模式'
 $btnGame.Font = $btnFont
 $btnGame.Dock = 'Fill'
-$btnGame.BackColor = $c.AccentSoft
+$btnGame.BackColor = [System.Drawing.Color]::FromArgb(255, 243, 232)
 $btnGame.Margin = New-Object System.Windows.Forms.Padding(0, 0, [int]($pad / 2), 0)
 $btnRow.Controls.Add($btnGame, 0, 0)
 
@@ -654,7 +626,7 @@ $btnDocker = New-Object System.Windows.Forms.Button
 $btnDocker.Text = '开启虚拟化 → Docker 模式'
 $btnDocker.Font = $btnFont
 $btnDocker.Dock = 'Fill'
-$btnDocker.BackColor = $c.LifeSoft
+$btnDocker.BackColor = [System.Drawing.Color]::FromArgb(232, 245, 236)
 $btnDocker.Margin = New-Object System.Windows.Forms.Padding([int]($pad / 2), 0, 0, 0)
 $btnRow.Controls.Add($btnDocker, 1, 0)
 
@@ -675,7 +647,7 @@ $row4.Controls.Add($btnRefresh)
 $lblNote = New-Object System.Windows.Forms.Label
 $lblNote.Text = ''
 $lblNote.AutoSize = $true
-$lblNote.ForeColor = $c.Muted
+$lblNote.ForeColor = [System.Drawing.Color]::DimGray
 $lblNote.Margin = New-Object System.Windows.Forms.Padding(0, [int]($u * 0.5), 0, 0)
 $row4.Controls.Add($lblNote)
 
@@ -686,8 +658,7 @@ $txtLog.Multiline = $true
 $txtLog.ReadOnly = $true
 $txtLog.ScrollBars = 'Vertical'
 $txtLog.Font = New-Object System.Drawing.Font('Consolas', 9)
-$txtLog.BackColor = $c.Sunken
-$txtLog.ForeColor = $c.Ink
+$txtLog.BackColor = [System.Drawing.Color]::White
 $txtLog.Margin = New-Object System.Windows.Forms.Padding(0)
 $root.Controls.Add($txtLog, 0, 5)
 
@@ -741,44 +712,6 @@ $btnOpenAce.AutoSize = $true
 $btnOpenAce.Margin = New-Object System.Windows.Forms.Padding(0, 0, $pad, 0)
 $diagFlow.Controls.Add($btnOpenAce)
 
-# ---- 莱茵主题按钮样式（accent = 三角洲 / life = Docker / ghost = 普通） ----
-function Set-RhineButton {
-    param($btn, [string]$Tone = 'ghost')
-    $btn.FlatStyle = [System.Windows.Forms.FlatStyle]::Flat
-    $btn.UseVisualStyleBackColor = $false
-    $btn.FlatAppearance.BorderSize = 1
-    switch ($Tone) {
-        'accent' {
-            $btn.BackColor = $c.AccentSoft
-            $btn.ForeColor = $c.AccentText
-            $btn.FlatAppearance.BorderColor = $c.AccentLine
-            $btn.FlatAppearance.MouseOverBackColor = $c.AccentSoft
-            $btn.FlatAppearance.MouseDownBackColor = $c.Surface
-        }
-        'life' {
-            $btn.BackColor = $c.LifeSoft
-            $btn.ForeColor = $c.LifeText
-            $btn.FlatAppearance.BorderColor = $c.LifeLine
-            $btn.FlatAppearance.MouseOverBackColor = $c.LifeSoft
-            $btn.FlatAppearance.MouseDownBackColor = $c.Surface
-        }
-        default {
-            $btn.BackColor = $c.Surface
-            $btn.ForeColor = $c.Ink
-            $btn.FlatAppearance.BorderColor = $c.Border
-            $btn.FlatAppearance.MouseOverBackColor = $c.Sunken
-            $btn.FlatAppearance.MouseDownBackColor = $c.Bg
-        }
-    }
-}
-
-Set-RhineButton $btnGame 'accent'
-Set-RhineButton $btnDocker 'life'
-Set-RhineButton $btnRefresh
-Set-RhineButton $btnDiagRefresh
-Set-RhineButton $btnAceGuide
-Set-RhineButton $btnOpenAce
-
 $lblCpuTitle = New-Object System.Windows.Forms.Label
 $lblCpuTitle.Text = 'CPU 虚拟化状态'
 $lblCpuTitle.Font = New-Object System.Drawing.Font('Microsoft YaHei UI', 12, [System.Drawing.FontStyle]::Bold)
@@ -794,7 +727,7 @@ $diagRoot.Controls.Add($lblCpuBody, 0, 4)
 
 $lblDiagHint = New-Object System.Windows.Forms.Label
 $lblDiagHint.Text = '提示：ACE 只在启动游戏时工作，平时服务 / 驱动处于停止状态是正常的。'
-$lblDiagHint.ForeColor = $c.Muted
+$lblDiagHint.ForeColor = [System.Drawing.Color]::DimGray
 $lblDiagHint.AutoSize = $true
 $lblDiagHint.Margin = New-Object System.Windows.Forms.Padding(0, $pad, 0, 0)
 $diagRoot.Controls.Add($lblDiagHint, 0, 5)
@@ -813,13 +746,13 @@ function Update-View {
 
     if ($null -eq $setting) {
         $lblState.Text = '当前：无法读取（需要管理员权限）'
-        $lblState.ForeColor = $c.Crimson
+        $lblState.ForeColor = [System.Drawing.Color]::Firebrick
     } elseif ($setting -eq 'off') {
         $lblState.Text = '当前：虚拟化已关闭（三角洲模式）'
-        $lblState.ForeColor = $c.Accent
+        $lblState.ForeColor = [System.Drawing.Color]::FromArgb(196, 106, 0)
     } else {
         $lblState.Text = '当前：虚拟化已开启（Docker 模式）'
-        $lblState.ForeColor = $c.Life
+        $lblState.ForeColor = [System.Drawing.Color]::FromArgb(21, 128, 61)
     }
 
     $rawText = '?'
@@ -839,18 +772,19 @@ function Update-View {
     }
     if ($mismatch) {
         $lblRuntime.Text = $lblRuntime.Text + '   ← 需重启生效'
-        $lblRuntime.ForeColor = $c.Accent
+        $lblRuntime.ForeColor = [System.Drawing.Color]::FromArgb(196, 106, 0)
     } else {
-        $lblRuntime.ForeColor = $c.Muted
+        $lblRuntime.ForeColor = [System.Drawing.Color]::DimGray
     }
 
     $note = Read-StateNote
     if ([string]::IsNullOrEmpty($note)) { $lblNote.Text = '' } else { $lblNote.Text = '上次操作: ' + $note }
-
-    Update-DiagView
+    # 注意：这里不再调用 Update-DiagView。检测改为切到「ACE / CPU 检测」标签时才加载（懒加载），
+    # 否则启动时会被多条 WMI 查询阻塞数秒。
 }
 
 function Update-DiagView {
+    param([switch]$Refresh)
     try {
         $ace = Get-AceInfo
         $lblAceBody.Text = Format-AceReport -ace $ace
@@ -858,7 +792,7 @@ function Update-DiagView {
         $lblAceBody.Text = 'ACE 检测失败：' + $_.Exception.Message
     }
     try {
-        $cv = Get-CpuVirtInfo
+        $cv = Get-CpuVirtInfo -Refresh:$Refresh
         $lblCpuBody.Text = Format-CpuReport -c $cv -setting (Get-HvSetting)
     } catch {
         $lblCpuBody.Text = 'CPU 虚拟化检测失败：' + $_.Exception.Message
@@ -920,7 +854,8 @@ $btnRefresh.Add_Click({
 })
 
 $btnDiagRefresh.Add_Click({
-    Update-DiagView
+    $script:diagLoaded = $true
+    Update-DiagView -Refresh
     Add-Log '已刷新 ACE / CPU 虚拟化检测。'
 })
 
@@ -957,7 +892,6 @@ $btnAceGuide.Add_Click({
 
 # 窗口缩放时重新计算换行宽度，保证文字始终完整可见
 $form.Add_Resize({
-    Update-TabStripCover
     $wAvail = [int][Math]::Max(160, $form.ClientSize.Width - 4 * $pad)
     $sz = New-Object System.Drawing.Size($wAvail, 0)
     $lblSub.MaximumSize = $sz
@@ -968,46 +902,12 @@ $form.Add_Resize({
 })
 
 $form.Add_Shown({
-    Update-TabStripCover
-    if (-not $sysLight) {
-        try {
-            if (-not ('RhineDark' -as [type])) {
-                Add-Type -TypeDefinition @'
-using System;
-using System.Runtime.InteropServices;
-public class RhineDark {
-    [DllImport("dwmapi.dll")] public static extern int DwmSetWindowAttribute(IntPtr hwnd, int attr, ref int attrValue, int attrSize);
-    [DllImport("uxtheme.dll", CharSet=CharSet.Unicode)] public static extern int SetWindowTheme(IntPtr hWnd, string pszSubAppName, string pszSubIdList);
-    public static void DarkScroll(IntPtr h) { SetWindowTheme(h, "DarkMode_Explorer", null); }
-}
-'@ -ErrorAction SilentlyContinue
-            }
-            $dv = 1
-            [RhineDark]::DwmSetWindowAttribute($form.Handle, 20, [ref]$dv, 4) | Out-Null
-            [RhineDark]::DarkScroll($txtLog.Handle) | Out-Null
-        } catch { }
-    }
     Add-Log '工具已启动（管理员权限）。'
     $s = Get-HvSetting
     $shown = '(未设置/默认 auto)'
     if (-not [string]::IsNullOrEmpty($s)) { $shown = $s }
     Add-Log ('当前 BCD: hypervisorlaunchtype = ' + $shown)
     Update-View
-    # 日志内容出现后滚动条才创建，这里再套一次深色主题
-    if (-not $sysLight) {
-        try { [RhineDark]::DarkScroll($txtLog.Handle) | Out-Null } catch { }
-        $tmDark = New-Object System.Windows.Forms.Timer
-        $tmDark.Interval = 800
-        $tmDark.Add_Tick({
-            param($snd, $evt)
-            try { $snd.Stop() } catch { }
-            try {
-                [RhineDark]::DarkScroll($txtLog.Handle) | Out-Null
-                $txtLog.Invalidate()
-            } catch { }
-        })
-        $tmDark.Start()
-    }
 })
 
 # 隐藏背后的控制台窗口，让 GUI 看起来像一个独立程序
