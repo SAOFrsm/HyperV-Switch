@@ -117,6 +117,8 @@ EE8ADDA1D74868F660FD9166DE9C200A505E5D2A53AAC18E86EF10D050358F9F  HyperV-Switch.
 E50CEE082FC3F72777842BF01FD16CB39772E5B594B31539099B68F7C8D2B400  src/HyperV-Switch.ps1
 ```
 
+> 以上是 v1.0.0 Release 附件的哈希。自行运行 `src/build.ps1` 重新编译出来的 exe 会因 PE 时间戳不同而哈希不同，属于正常现象；内嵌的脚本载荷应与 `src/HyperV-Switch.ps1` 一致。
+
 ## License
 
 [MIT](LICENSE)
