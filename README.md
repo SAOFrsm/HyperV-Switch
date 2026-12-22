@@ -158,6 +158,49 @@ powershell -ExecutionPolicy Bypass -File src\build.ps1
 
 > 以上是 v1.4.0 Release 附件的哈希。自行运行 `src/build.ps1` 重新编译出来的 exe 会因 PE 时间戳不同而哈希不同，属于正常现象；内嵌的脚本载荷应与 `src/HyperV-Switch.ps1` 一致。
 
+## 常见问题
+
+**Q：提示「需重启生效」，不重启行吗？**
+A：不行。`hypervisorlaunchtype` 是启动配置（BCD），只有重启后 hypervisor 才真正关闭 / 开启。这是这类工具的共同限制。
+
+**Q：为什么要点「以管理员身份运行」？**
+A：`bcdedit` 修改系统启动配置需要管理员权限。exe 的清单里声明了 `requireAdministrator`，双击会弹 UAC；直接跑 `src\HyperV-Switch.ps1` 时脚本也会自动请求提权。
+
+**Q：切完 Docker 起不来了？**
+A：如果当前是「三角洲模式」（`hypervisorlaunchtype = off`），hypervisor 已被关闭，Docker Desktop（WSL2 后端）会报 *Virtualization support not detected* —— 这是预期的。点「开启虚拟化 → Docker 模式」，重启回来即可。
+
+**Q：ACE 反作弊显示「未运行」、好几个驱动「已停止」，是坏了吗？**
+A：正常。ACE 只在启动游戏时工作；平时服务和大部分驱动处于停止状态（ACE-BOOT / ACE-GAME 可能仍在跑，属于常驻）。要看实时状态点「刷新检测」。
+
+**Q：ACE 怎么更新？**
+A：ACE 没有可独立运行的更新器。用「更新 ACE 指引」按钮给的官方做法：退出游戏 → 管理员运行 `C:\Program Files\AntiCheatExpert\Uninstaller.exe` 卸载（或删掉整个文件夹）→ 重启 → 重新打开游戏，启动时会自动下载最新版；WeGame / Steam 的「修复游戏」也能触发重装。
+
+**Q：检测显示「硬件虚拟化未启用」，可我 BIOS 里明明开了 VT？**
+A：hypervisor 运行时 Windows 会把 `VirtualizationFirmwareEnabled` / SLAT 等 WMI 字段报成 False（已知行为）。工具在 hypervisor 已加载时直接判定为「已启用」；只在 hypervisor 未加载时才采信这几个字段。
+
+**Q：第一次点「ACE / CPU 检测」要 2 秒多？**
+A：Windows 的 `Win32_OptionalFeature` 查询本身就要 ~2 秒，属于系统开销。结果会缓存到 `%LOCALAPPDATA%\HyperV-Switch\cpu-virt-cache.json`，之后再开只要 ~0.4 秒；点「刷新检测」会强制重查。
+
+**Q：深色 / 浅色主题怎么换？**
+A：点「刷新状态」旁边的「深色主题」复选框，立即生效并记住（`theme.txt`）；第一次没有记录时跟随 Windows 的深浅色设置。
+
+**Q：会不会影响我的 Hyper-V / 虚拟机？**
+A：切到「三角洲模式」并重启后，Hyper-V、WSL2、Docker 都用不了；切回「Docker 模式」重启即恢复。Dify 的数据存放在挂载卷（`C:\dify-1.9.2\docker\volumes\`）里，切换本身不会动它。建议切换前先 `docker compose stop` 优雅停机。
+
+**Q：杀毒软件报毒？**
+A：exe 内嵌了一段 PowerShell 脚本，个别杀软会按启发式误报。源码都在 `src/` 里可以审计，也可以用 `src\build.ps1` 自己重新编译。
+
+**Q：支持哪些 Windows？**
+A：Windows 10 / 11（x64），需要 .NET Framework 4.8（Win10 1903+ 自带）。需要管理员权限（改 BCD 必须）。
+
+## 安全与免责声明
+
+- 本工具**仅修改 `hypervisorlaunchtype` 一项系统启动配置**（BCD），不触碰其他系统设置；另外只会在 `%LOCALAPPDATA%\HyperV-Switch\` 下写自己的小文件（状态记录、主题偏好、检测缓存、错误日志）。
+- 修改启动配置有一定风险：请在操作前确认自己知道如何恢复（`bcdedit /enum {current}` 可查看当前值），并**备份重要数据**。
+- 切换后请按提示**重启**；关闭虚拟化期间 Docker Desktop、WSL2、Hyper-V 虚拟机都不可用。动数据前先优雅停止容器（`docker compose stop`）。
+- 本程序以**管理员权限**运行。请只从本仓库的 [Releases](https://github.com/SAOFrsm/HyperV-Switch/releases) 下载，并核对上面的 SHA-256。
+- 使用本工具造成的一切后果由使用者自行承担，作者不承担任何责任。`三角洲行动`、`Docker Desktop`、`ACE` 等名称归各自厂商所有，本工具与它们没有关联。
+
 ## License
 
 [MIT](LICENSE)
