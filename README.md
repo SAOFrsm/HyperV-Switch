@@ -1,12 +1,12 @@
-# HyperV-Switch 2.1
+# HyperV-Switch 2.2
 
-在三角洲行动和 Docker Desktop / WSL 2 之间切换 Windows 的 Hypervisor 启动设置。**大字显示 Hypervisor 的实际状态，芯片显示你已保存的模式。** 蓝色鲸鱼代表 Docker，绿色三角闪电代表三角洲。
+在三角洲行动和 Docker Desktop / WSL 2 之间切换 Hyper-V 启动设置。**模式只看当前 Windows 启动项的 `hypervisorlaunchtype`。** 设为 `Off` 显示绿色三角洲芯片，设为 `Auto` 显示蓝色 Docker 鲸鱼芯片。
 
-[下载 Windows EXE](https://github.com/SAOFrsm/HyperV-Switch/releases/download/v2.1.0/HyperV-Switch.exe) · [单文件 CMD](https://github.com/SAOFrsm/HyperV-Switch/releases/download/v2.1.0/HyperV-Switch-Single.cmd) · [文件校验值](SHA256SUMS.txt) · [查看动画演示](docs/preview.gif)
+[下载 Windows EXE](https://github.com/SAOFrsm/HyperV-Switch/releases/download/v2.2.0/HyperV-Switch.exe) · [单文件 CMD](https://github.com/SAOFrsm/HyperV-Switch/releases/download/v2.2.0/HyperV-Switch-Single.cmd) · [文件校验值](SHA256SUMS.txt) · [查看动画演示](docs/preview.gif)
 
 适用于 Windows 10 / 11 x64，需 .NET Framework 4.8。推荐直接双击 [HyperV-Switch.exe](HyperV-Switch.exe)。EXE 可单独复制，启动时不依赖 PowerShell，也无需另装 .NET SDK。
 
-![深色主题下的 Docker 模式](docs/screenshot-dark.png)
+![三角洲模式，Hyper-V 启动方式设为关闭](docs/screenshot-game.png)
 
 > 截图和动画都使用测试数据，实际状态以你电脑上的检测结果为准。
 
@@ -15,48 +15,39 @@
 1. 双击 `HyperV-Switch.exe`。按 [Windows 的 BCD 权限要求](https://learn.microsoft.com/en-us/windows-hardware/drivers/devtest/bcdedit--enum)，完整读取启动项需要管理员权限。取消授权会进入只读界面，也可以先用 `-ReadOnly` 打开。
 2. 在「选择启动模式」中点击目标模式，查看影响并点击「确认切换」。程序回读启动项后会收起弹窗，芯片和对勾随已核实的设置更新。
 3. 如果出现「待重启」，先保存工作并停止容器和虚拟机。可以自行重启，也可以点「重启电脑」并确认 30 秒倒计时。
-4. 重新启动 Windows 后，再打开切换器查看「当前状态」。如果显示「启动后未生效」，点「查看原因」。
+4. 重启后，首页仍按启动项显示模式。需要查看运行中的组件时，点「查看运行状态」或进入「系统检测」。
 
 | 选项 | 写入的 hypervisorlaunchtype | 重启后 |
 | --- | --- | --- |
 | 三角洲模式 | Off | 请求 Windows 不加载 Hypervisor。适用于需要该配置的游戏环境 |
 | Docker 模式 | Auto | 允许自动加载 Hypervisor，用于已有的 WSL 2、Docker Desktop 和 Hyper-V 环境 |
 
-**这个开关只改当前 Windows 启动项。** 它不改变 BIOS / UEFI 的 VT-x 或 AMD-V，不安装或卸载系统组件，不修改 ACE、游戏、容器或数据卷。游戏要求和系统配置可能随版本变化，请以启动器提示为准。
+**切换只写入 `hypervisorlaunchtype`。** 程序不改动 VBS、内存完整性、凭据保护、BIOS / UEFI 设置或 Windows 可选功能，也不启停 Docker、WSL、ACE 或游戏进程。游戏要求和系统配置可能随版本变化，请以启动器提示为准。
 
 关闭 Hypervisor 可能使 WSL 2、Hyper-V 虚拟机及依赖它们的 Docker 容器无法运行，也可能影响内存完整性等安全功能。启用设备加密或 BitLocker 时，请先确认能取得恢复密钥。操作前应备份重要数据。可参考 [Microsoft 的 BCDEdit 设置说明](https://learn.microsoft.com/en-us/windows-hardware/drivers/devtest/bcdedit--set)、[内存完整性与虚拟化安全](https://learn.microsoft.com/en-us/windows/security/hardware-security/enable-virtualization-based-protection-of-code-integrity) 和 [Docker 的 WSL 2 后端说明](https://docs.docker.com/desktop/features/wsl/)。
 
 ## 如何读状态
 
-| 主界面提示 | 说明 | 下一步 |
-| --- | --- | --- |
-| 已生效 | Hypervisor 的实际状态与所选模式一致 | 根据需要启动应用 |
-| 待重启 | 当前状态与目标不同，且有证据表明启动设置已改动 | 重启一次，或选回原模式 |
-| 启动后未生效 | 本次启动参数与 Hypervisor 实际状态不一致 | 点「查看原因」，检查相关 Windows 功能 |
-| 状态不一致 | 当前状态与目标不同，缺少足够信息判断是否已重启 | 核对本次启动参数和上次切换时间 |
-| 系统默认 / 启动项未知 | 没有显式配置，或读取 BCD 失败 | 读取失败时暂停切换。只读界面可另行显示已识别的本次启动参数 |
+| 主界面提示 | 说明 |
+| --- | --- |
+| 已设置 | 当前启动项明确为 `Off` 或 `Auto` |
+| 待重启 | 本次开机后已用切换器改动启动项。模式和芯片立即跟随回读结果更新 |
+| 系统默认 | 当前启动项没有显式指定该参数。可以按需选择模式 |
+| 模式未知 | 无法读取或识别当前启动项，暂停写入。以管理员身份打开或重新读取 |
 
-![已选择三角洲模式，当前 Hypervisor 仍开启，等待重启](docs/pending.png)
+![刚保存三角洲模式，等待重启](docs/pending.png)
 
-程序从 `Win32_ComputerSystem.HypervisorPresent` 读取当前状态。芯片优先反映当前 Windows 启动项内的 `hypervisorlaunchtype`。如果无法读取 BCD，界面会单独标明「本次启动参数」或「未知」。Docker Desktop 依据桌面进程判断，WSL 2 依据 `vmmemWSL` 判断。只有通用 `vmmem` 进程时显示「待确认」。这些指标无法保证 Docker 引擎就绪或游戏兼容。
-
-### 已经重启，为什么还是显示 Hypervisor 在运行？
-
-如果本次启动参数和 BCD 都是 `Off`，但 Windows 仍报告 Hypervisor 已加载，程序会显示绿色三角洲芯片、实际运行状态和「查看原因」，避免重复建议重启。
-
-![本次启动参数为 Off，内存完整性仍在运行](docs/conflict.png)
-
-在「系统检测」中对照本次启动参数、BCD、基于虚拟化的安全性 (VBS) 和内存完整性 (HVCI)。内存完整性和凭据保护可能仍在使用 Hypervisor。程序只读取正在运行的安全服务。检测到内存完整性在运行时，可从[原因说明](docs/reason.png)打开 [Windows 安全中心的设备安全性页面](https://support.microsoft.com/zh-cn/windows/security/windows-security/device-security-in-the-windows-security-app)查看。关闭安全功能会降低系统防护，请先确认游戏的实际要求。切换器不会自动更改这些选项。
-
-如果本次启动已使用 `Auto`，Hypervisor 仍未加载，请核对固件中的硬件虚拟化和所需的 Windows 功能。
+例如，`hypervisorlaunchtype` 为 `Off` 时，即使「系统检测」中 Hypervisor 显示已加载，首页仍显示三角洲模式。运行状态不会触发切换失败提示或额外的重启请求。若在重启前改回原来的显式配置，待重启提醒会消失。
 
 **取消倒计时只取消重启，已保存的启动设置仍然保留。** 倒计时期间点击「取消重启」、按 Esc 或退出程序均可取消。计时由应用负责，归零后会再次核对启动项，才请求 Windows 正常重启。程序不会预定系统级延时关机，也不使用强制结束程序的 `/f`。具体参数行为见 [Windows shutdown 命令说明](https://learn.microsoft.com/en-us/windows-server/administration/windows-commands/shutdown)。
 
-[查看浅色主题](docs/screenshot.png) · [查看重启倒计时](docs/countdown.png)
+[查看 Docker 模式](docs/screenshot-dark.png) · [查看浅色主题](docs/screenshot.png) · [查看切换确认](docs/confirm.png) · [查看重启倒计时](docs/countdown.png)
 
 ## 系统检测与操作日志
 
-「系统检测」按需并行读取 CPU、Windows 功能和 ACE。每部分独立显示结果，点击「重新检测」跳过功能缓存。Hypervisor 已加载时，部分 CPU 能力在 Windows 中可能无法单独判断，界面会保留这一不确定性。
+只有打开「系统检测」或运行 `-Mode status` 才会查询 Hypervisor 运行状态、本次启动参数、VBS、内存完整性、Docker、WSL 2、CPU、Windows 功能和 ACE。即使检测失败，切换模式仍可独立工作。点击「重新检测」跳过功能缓存。
+
+Docker 根据 Docker Desktop 进程判断，WSL 2 根据 `vmmemWSL` 判断。只有通用 `vmmem` 进程时显示「待确认」。这些检测无法保证 Docker 引擎已就绪或游戏兼容。
 
 ACE 检测只读取组件信息、服务、驱动和进程。服务停止时，个别驱动仍可能处于运行状态。较长的驱动列表优先显示运行项，可展开查看全部。需要修复时，先用游戏平台的文件验证或修复功能。
 
@@ -96,21 +87,11 @@ ACE 检测只读取组件信息、服务、驱动和进程。服务停止时，�
 
 ## 实现与性能
 
-- 主程序改用 C# 和 WPF，界面资源随程序编译。启动时并行创建窗口和读取状态，正常路径只查询一次启动项。切换主题不执行系统检测。
-- 本次启动参数只提取 `SystemStartOptions` 中明确的 `HYPERVISORLAUNCHTYPE=OFF` 或 `AUTO`。未识别到该参数时，结合最后一次切换和本次开机时间判断是否待重启。写入前始终使用 BCD 实际读数。
-- 通过 [Win32_DeviceGuard](https://learn.microsoft.com/zh-cn/windows/security/hardware-security/enable-virtualization-based-protection-of-code-integrity) 并行读取 VBS 和正在运行的安全服务。查询超时或不可用时显示「未知」。
-- 写入前会重读 BCD，拒绝覆盖已变化的设置。程序对写入加互斥锁，检查命令结果和回读值，核对失败时不进入重启流程。
-- CPU 能力和 ACE 状态按需读取。Windows 功能合并成一次 WMI 查询，成功结果仅在同一次开机、6 小时以内复用，手动刷新会绕过缓存。
+- C# 和 WPF 主程序在创建窗口时异步读取当前 Windows 的 BCD 启动项。首页启动、刷新和切换时不运行 WMI 硬件检测，也不扫描服务或进程。
+- 写入前重读 BCD，拒绝覆盖已变化的设置。写入加互斥锁并核对返回值和回读结果。回读失败时不进入重启流程。
+- 重启提醒只参考本次开机后由切换器保存的变更记录。记录不用于判断当前模式，也不用于授权写入。
+- 系统检测并行运行，各项独立处理失败。Windows 功能合并成一次 WMI 查询，成功结果仅在同一次开机、6 小时以内复用。手动重新检测会绕过缓存。
 - 窗口保留最近 100 条会话日志。主题、最后操作记录、功能缓存和异常日志位于 `%LOCALAPPDATA%\HyperV-Switch`，分别是 `theme.txt`、`last-state.txt`、`features-v2.txt` 和 `error.log`。
-
-在同一台 Windows 电脑上，以普通用户权限各预热一次，交替运行 9 轮 EXE 的 `-Mode status`，计时包含进程启动与输出收集。两版都读取了 CPU、ACE 和 Docker 信息，未获得管理员 BCD 数据。2.1 同时读取了启动参数、VBS 和安全服务运行状态。
-
-| 缓存后耗时 | 9 轮样本（毫秒） | 中位数 |
-| --- | --- | --- |
-| 2.0.0 | 75、75、76、75、72、72、75、73、70 | 75 毫秒 |
-| 2.1.0 | 73、74、77、93、75、76、94、74、84 | 76 毫秒 |
-
-结果仅适用于上述只读检测。首次读取 Windows 功能、管理员授权、窗口启动和系统重启另计。工具不对游戏帧率或 Docker 工作负载作性能承诺。可另查看 [1.4 与 2.0 的历史测试](https://github.com/SAOFrsm/HyperV-Switch/blob/v2.0.0/README.md)。
 
 ## 从源码构建
 

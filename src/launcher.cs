@@ -12,8 +12,8 @@ using System.Windows;
 [assembly: AssemblyDescription("Windows 虚拟化切换器 · 三角洲 / Docker")]
 [assembly: AssemblyProduct("HyperV-Switch")]
 [assembly: AssemblyCopyright("© 2026 SAOFrsm")]
-[assembly: AssemblyVersion("2.1.0.0")]
-[assembly: AssemblyFileVersion("2.1.0.0")]
+[assembly: AssemblyVersion("2.2.0.0")]
+[assembly: AssemblyFileVersion("2.2.0.0")]
 [assembly: System.Windows.ThemeInfo(ResourceDictionaryLocation.None, ResourceDictionaryLocation.SourceAssembly)]
 
 namespace HyperSwitch
@@ -115,7 +115,7 @@ namespace HyperSwitch
 
         static int RunWindow(IHost host, Storage storage, Snapshot justChanged = null)
         {
-            // Overlap read-only probes with WPF startup, then consume the single snapshot on Loaded.
+            // Start only the BCD read during WPF startup.
             var initialStatus = justChanged == null ? host.ReadStatus() : Task.FromResult(justChanged);
             var app = new Application();
             app.DispatcherUnhandledException += (sender, e) =>
@@ -136,11 +136,12 @@ namespace HyperSwitch
             var status = host.ReadStatus();
             if (options.Mode == "status")
             {
+                var runtime = host.ReadRuntime();
                 var cpu = host.ReadCpu();
                 var ace = host.ReadAce();
                 var features = host.ReadFeatures(false);
-                Task.WaitAll(status, cpu, ace, features);
-                Console.WriteLine(Diagnostics.Format(status.Result, cpu.Result, features.Result, ace.Result));
+                Task.WaitAll(status, runtime, cpu, ace, features);
+                Console.WriteLine(Diagnostics.Format(status.Result, runtime.Result, cpu.Result, features.Result, ace.Result));
                 Console.WriteLine("管理员权限    " + (WindowsBoot.IsAdmin() ? "有" : "无"));
                 BootKind last;
                 DateTime? when = storage.LastChange(out last);
@@ -155,15 +156,14 @@ namespace HyperSwitch
             var result = host.Apply(state.Boot.Kind, desired).GetAwaiter().GetResult();
             if (!result.Success) { Console.Error.WriteLine(result.Error); return 1; }
             Console.WriteLine("BCD hypervisorlaunchtype = " + result.Actual.Label);
-            state.Boot = result.Actual;
+            state = state.After(result, storage);
             if (!result.Changed)
             {
                 Console.WriteLine("已是目标配置，未重复写入。");
                 Console.WriteLine(state.Advice);
                 return 0;
             }
-            storage.Remember(desired);
-            state.ChangedThisBoot = true;
+            if (!storage.Remember(desired, state.Original)) Console.Error.WriteLine("无法保存操作记录。");
             Console.WriteLine(state.Advice);
             if (!state.NeedsRestart || options.SkipReboot) return 0;
             return RunWindow(host, storage, state);

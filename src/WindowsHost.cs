@@ -120,7 +120,7 @@ namespace HyperSwitch
     {
         readonly WindowsBoot boot = new WindowsBoot();
         readonly Storage files;
-        readonly SingleQuery<Snapshot> runtime = new SingleQuery<Snapshot>();
+        readonly SingleQuery<RuntimeReport> runtime = new SingleQuery<RuntimeReport>();
         readonly SingleQuery<SecurityReport> security = new SingleQuery<SecurityReport>();
         readonly SingleQuery<AceReport> ace = new SingleQuery<AceReport>();
         readonly SingleQuery<CpuReport> cpu = new SingleQuery<CpuReport>();
@@ -132,9 +132,18 @@ namespace HyperSwitch
             CanWrite = !readOnly && WindowsBoot.IsAdmin();
         }
 
-        static Snapshot ReadHypervisor()
+        public Task<Snapshot> ReadStatus()
         {
-            var result = new Snapshot();
+            return Task.Run(() =>
+            {
+                var value = boot.Read();
+                return new Snapshot(value, files.StartingMode(value.Kind));
+            });
+        }
+
+        static RuntimeReport ReadHypervisor()
+        {
+            var result = new RuntimeReport();
             using (var q = Diagnostics.Wmi("SELECT HypervisorPresent FROM Win32_ComputerSystem"))
             using (var rows = q.Get())
                 foreach (ManagementObject row in rows)
@@ -143,21 +152,18 @@ namespace HyperSwitch
             return result;
         }
 
-        public async Task<Snapshot> ReadStatus()
+        public async Task<RuntimeReport> ReadRuntime()
         {
-            var hv = runtime.Run(ReadHypervisor, 4000, e => new Snapshot { RuntimeError = e });
-            var bcd = Task.Run(() => boot.Read());
+            var hv = runtime.Run(ReadHypervisor, 4000, e => new RuntimeReport { RuntimeError = e });
             var processes = Task.Run(() => Diagnostics.ReadProcesses(false));
             var guard = security.Run(Diagnostics.Security, 1500, e => new SecurityReport { Error = e });
-            await Task.WhenAll(hv, bcd, processes, guard).ConfigureAwait(false);
-            var state = new Snapshot
+            await Task.WhenAll(hv, processes, guard).ConfigureAwait(false);
+            return new RuntimeReport
             {
                 Launch = Diagnostics.LaunchParameter(), Security = guard.Result,
-                Boot = bcd.Result, Hypervisor = hv.Result.Hypervisor, RuntimeError = hv.Result.RuntimeError,
+                Hypervisor = hv.Result.Hypervisor, RuntimeError = hv.Result.RuntimeError,
                 Docker = processes.Result.Docker, Wsl = processes.Result.Wsl, GenericVm = processes.Result.GenericVm
             };
-            state.ChangedThisBoot = files.ChangedThisBoot(state.Boot.Kind);
-            return state;
         }
 
         public Task<ChangeResult> Apply(BootKind expected, BootKind target)
@@ -193,13 +199,6 @@ namespace HyperSwitch
             if (path == null) throw new DirectoryNotFoundException("没有找到 ACE 安装目录。");
             var explorer = Path.Combine(Environment.GetFolderPath(Environment.SpecialFolder.Windows), "explorer.exe");
             using (Process.Start(new ProcessStartInfo(explorer, "\"" + path + "\"") { UseShellExecute = false })) { }
-        }
-
-        public void OpenCoreIsolation()
-        {
-            // Open the same read-only navigation link used by Microsoft's Device Security help.
-            var explorer = Path.Combine(Environment.GetFolderPath(Environment.SpecialFolder.Windows), "explorer.exe");
-            using (Process.Start(new ProcessStartInfo(explorer, "windowsdefender://coreisolation/") { UseShellExecute = false })) { }
         }
     }
 }

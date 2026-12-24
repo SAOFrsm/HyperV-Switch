@@ -12,6 +12,7 @@ namespace HyperSwitch
     public partial class MainView
     {
         bool inspecting, inspected, expandDrivers;
+        RuntimeReport runtime;
         CpuReport cpu;
         AceReport ace;
         FeatureReport features;
@@ -19,8 +20,9 @@ namespace HyperSwitch
 
         void ConfigureDetails()
         {
+            ViewRuntime.Click += (s, e) => SelectPage(1);
             RetryDiag.Click += async (s, e) => await RefreshAll();
-            CopyReport.Click += (s, e) => Copy(Diagnostics.Format(status, cpu, features, ace));
+            CopyReport.Click += (s, e) => Copy(Diagnostics.Format(status, runtime, cpu, features, ace));
             CopyLog.Click += (s, e) => Copy(String.Join(Environment.NewLine, entries));
             ClearLog.Click += (s, e) =>
             {
@@ -103,17 +105,19 @@ namespace HyperSwitch
         {
             if (inspecting || closed || (inspected && !refresh)) return;
             inspecting = true;
-            cpu = null; ace = null; features = null;
+            runtime = null; cpu = null; ace = null; features = null;
             SyncControls();
             RenderDetails();
             var watch = Stopwatch.StartNew();
             try
             {
-                await Task.WhenAll(ReadCpu(), ReadAce(), ReadFeatures(refresh));
+                await Task.WhenAll(ReadRuntime(), ReadCpu(), ReadAce(), ReadFeatures(refresh));
                 if (closed) return;
                 inspected = true;
                 Log("系统检测完成  ·  " + watch.ElapsedMilliseconds + " ms"
                     + (features.FromCache ? "  ·  Windows 功能来自缓存" : ""));
+                if (runtime.RuntimeError != null) Log("Hypervisor  ·  " + runtime.RuntimeError, true);
+                if (runtime.Security.Error != null) Log("VBS  ·  " + runtime.Security.Error, true);
                 if (cpu.Error != null) Log("CPU  ·  " + cpu.Error, true);
                 if (ace.Error != null) Log("ACE  ·  " + ace.Error, true);
                 if (features.Error != null) Log("Windows 功能  ·  " + features.Error, true);
@@ -124,6 +128,13 @@ namespace HyperSwitch
                 inspecting = false;
                 if (!closed) { RenderDetails(); SyncControls(); }
             }
+        }
+
+        async Task ReadRuntime()
+        {
+            try { runtime = await host.ReadRuntime(); }
+            catch (Exception ex) { runtime = new RuntimeReport { RuntimeError = ex.Message }; }
+            if (!closed) RenderCpu();
         }
 
         async Task ReadCpu()
@@ -174,21 +185,20 @@ namespace HyperSwitch
             CpuFields.Children.Clear();
             CpuName.Text = cpu == null ? "正在读取处理器信息…" : (cpu.Error != null ? "无法读取处理器信息" : cpu.Name);
             CpuName.ToolTip = cpu == null ? null : cpu.Error;
-            bool? hv = status == null ? null : status.Hypervisor;
-            Field(CpuFields, "Hypervisor", status == null ? "检测中" : status.RuntimeLabel, 130, hv == true);
-            Field(CpuFields, "本次启动参数", status == null ? "读取中" : status.LaunchLabel);
+            bool? hv = runtime == null ? null : runtime.Hypervisor;
+            DockerState.Text = runtime == null ? "检测中" : runtime.DockerLabel;
+            WslState.Text = runtime == null ? "检测中" : runtime.WslLabel;
+            DockerState.SetResourceReference(TextBlock.ForegroundProperty, runtime != null && runtime.Docker == true ? "Game" : "Text");
+            WslState.SetResourceReference(TextBlock.ForegroundProperty, runtime != null && runtime.Wsl == true ? "Game" : "Text");
+            Field(CpuFields, "Hypervisor", runtime == null ? "检测中" : runtime.RuntimeLabel, 130, hv == true);
+            Field(CpuFields, "本次启动参数", runtime == null ? "读取中" : runtime.LaunchLabel);
             Field(CpuFields, "启动项 (BCD)", status == null ? "读取中" : status.Boot.Label);
-            Field(CpuFields, "虚拟化安全 (VBS)", status == null ? "检测中" : status.Security.VbsLabel, 136);
-            Field(CpuFields, "内存完整性 (HVCI)", status == null ? "检测中" : SecurityReport.Running(status.Security.MemoryIntegrity), 136);
-            if (status != null && status.Security.CredentialGuard == true) Field(CpuFields, "凭据保护", "运行中");
+            Field(CpuFields, "虚拟化安全 (VBS)", runtime == null ? "检测中" : runtime.Security.VbsLabel, 136);
+            Field(CpuFields, "内存完整性 (HVCI)", runtime == null ? "检测中" : SecurityReport.Running(runtime.Security.MemoryIntegrity), 136);
+            if (runtime != null && runtime.Security.CredentialGuard == true) Field(CpuFields, "凭据保护", "运行中");
             Field(CpuFields, "VT-x / AMD-V", cpu == null ? "检测中" : cpu.Virtualization(hv));
             Field(CpuFields, "SLAT / VM Monitor", cpu == null ? "检测中" : cpu.Capabilities(hv), 132);
-            string hint = null;
-            if (status != null && (status.Mismatch || !status.Boot.Known || hv == null)) hint = status.Advice;
-            else if (cpu != null && cpu.Vt == false && hv == false) hint = "处理器未报告已启用硬件虚拟化，请核对固件设置。";
-            else if (hv == true) hint = "Hypervisor 可能影响部分 CPU 检测结果。";
-            CpuHint.Text = hint;
-            CpuHint.Visibility = hint == null ? Visibility.Collapsed : Visibility.Visible;
+            CpuHint.Text = "运行状态仅供查看，模式由 BCD 启动项决定。";
         }
 
         void RenderFeatures()

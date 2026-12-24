@@ -78,7 +78,7 @@
                                             <Ellipse x:Name="Halo" Fill="{DynamicResource Active}" Opacity=".18"/>
                                             <Ellipse x:Name="Light" Fill="{DynamicResource Active}" Width="7" Height="7"/>
                                         </Grid>
-                                        <TextBlock x:Name="Kicker" Text="当前状态" VerticalAlignment="Center" Foreground="{DynamicResource Sub}" FontSize="14" FontWeight="SemiBold"/>
+                                        <TextBlock x:Name="Kicker" Text="当前模式" VerticalAlignment="Center" Foreground="{DynamicResource Sub}" FontSize="14" FontWeight="SemiBold"/>
                                         <Border x:Name="PhasePill" Margin="12,0,0,0" Padding="9,3" CornerRadius="8" Visibility="Collapsed">
                                             <StackPanel Orientation="Horizontal">
                                                 <Path x:Name="PhaseIcon" Style="{StaticResource Line}" Width="13" Height="13" Margin="0,0,5,0" StrokeThickness="1.6"/>
@@ -86,36 +86,33 @@
                                             </StackPanel>
                                         </Border>
                                     </StackPanel>
-                                    <TextBlock x:Name="RuntimeTitle" Text="正在检测" FontSize="36" FontWeight="Bold" Margin="0,6,0,7" AutomationProperties.LiveSetting="Polite"/>
-                                    <StackPanel Orientation="Horizontal" x:Name="ModeLine" HorizontalAlignment="Left">
-                                        <TextBlock x:Name="ModeContext" Foreground="{DynamicResource Sub}" FontSize="14" VerticalAlignment="Center"/>
-                                        <Path x:Name="ModeGlyph" Width="21" Height="18" Stretch="Uniform" Visibility="Collapsed" Margin="12,0,0,0" VerticalAlignment="Center" Fill="{DynamicResource Active}"/>
-                                        <TextBlock x:Name="RuntimeCaption" Text="正在读取 Hypervisor 状态…" Foreground="{DynamicResource Active}" FontSize="16" FontWeight="SemiBold" VerticalAlignment="Center"/>
+                                    <StackPanel Orientation="Horizontal" x:Name="ModeLine" HorizontalAlignment="Left" Margin="0,6,0,7">
+                                        <Path x:Name="ModeGlyph" Width="39" Height="35" Stretch="Uniform" Visibility="Collapsed" Margin="0,0,12,0" VerticalAlignment="Center" Fill="{DynamicResource Active}"/>
+                                        <TextBlock x:Name="RuntimeTitle" Text="正在读取" FontSize="36" FontWeight="Bold" AutomationProperties.LiveSetting="Polite"/>
+                                    </StackPanel>
+                                    <StackPanel Orientation="Horizontal" HorizontalAlignment="Left">
+                                        <TextBlock x:Name="ModeContext" Text="Hyper-V 启动方式" Foreground="{DynamicResource Sub}" FontSize="15" VerticalAlignment="Center"/>
+                                        <TextBlock x:Name="RuntimeCaption" Text="—" Margin="10,0,0,0" Foreground="{DynamicResource Active}" FontSize="16" FontWeight="SemiBold" VerticalAlignment="Center"/>
                                     </StackPanel>
                                 </StackPanel>
                             </Grid>
                             <Border Grid.Row="1" Background="{DynamicResource Strip}" CornerRadius="0,0,15,15" BorderBrush="{DynamicResource Edge}" BorderThickness="0,1,0,0">
-                                <Grid Margin="4,0">
-                                    <Grid.ColumnDefinitions>
-                                        <ColumnDefinition Width="1.22*"/><ColumnDefinition Width="1"/><ColumnDefinition Width="0.94*"/><ColumnDefinition Width="1"/><ColumnDefinition Width="1.07*"/>
-                                    </Grid.ColumnDefinitions>
-                                    <StackPanel Orientation="Horizontal" HorizontalAlignment="Center" VerticalAlignment="Center" ToolTip="根据 Docker Desktop 进程判断，不代表容器引擎已就绪。">
-                                        <Path Data="{StaticResource DockerIcon}" Fill="{DynamicResource Sub}" Stretch="Uniform" Width="23" Height="20" Margin="0,0,8,0"/>
-                                        <TextBlock Text="Docker Desktop" Foreground="{DynamicResource Sub}" VerticalAlignment="Center"/>
-                                        <TextBlock x:Name="DockerState" Text="—" FontWeight="SemiBold" Margin="12,0,0,0" VerticalAlignment="Center"/>
-                                    </StackPanel>
-                                    <Border Grid.Column="1" Height="20" Background="{DynamicResource Edge}"/>
-                                    <StackPanel Grid.Column="2" Orientation="Horizontal" HorizontalAlignment="Center" VerticalAlignment="Center" ToolTip="检测 vmmemWSL 进程。仅检测到通用 vmmem 时，无法确定是否为 WSL 2。">
-                                        <Path Data="{StaticResource TerminalIcon}" Style="{StaticResource Line}" Stroke="{DynamicResource Sub}" StrokeThickness="1.55" Width="19" Height="18" Margin="0,0,9,0"/>
-                                        <TextBlock Text="WSL 2" Foreground="{DynamicResource Sub}" VerticalAlignment="Center"/>
-                                        <TextBlock x:Name="WslState" Text="—" FontWeight="SemiBold" Margin="13,0,0,0" VerticalAlignment="Center"/>
-                                    </StackPanel>
-                                    <Border Grid.Column="3" Height="20" Background="{DynamicResource Edge}"/>
-                                    <StackPanel x:Name="BootStat" Grid.Column="4" Orientation="Horizontal" HorizontalAlignment="Center" VerticalAlignment="Center" ToolTip="当前 Windows 启动项中的 hypervisorlaunchtype">
+                                <Grid Margin="24,0,16,0">
+                                    <StackPanel x:Name="BootStat" Orientation="Horizontal" HorizontalAlignment="Left" VerticalAlignment="Center">
                                         <Path Data="{StaticResource LayersIcon}" Style="{StaticResource Line}" Stroke="{DynamicResource Sub}" StrokeThickness="1.5" Width="18" Height="18" Margin="0,0,9,0"/>
                                         <TextBlock Text="启动项 (BCD)" Foreground="{DynamicResource Sub}" VerticalAlignment="Center"/>
-                                        <TextBlock x:Name="BootState" Text="—" FontWeight="SemiBold" Margin="12,0,0,0" VerticalAlignment="Center"/>
+                                        <Border Background="{DynamicResource Edge}" Height="16" Width="1" Margin="16,0"/>
+                                        <TextBlock Text="hypervisorlaunchtype" FontFamily="{StaticResource MonoFont}" FontSize="13" Foreground="{DynamicResource Sub}" VerticalAlignment="Center"/>
+                                        <Border x:Name="BootBadge" Style="{StaticResource Badge}" Margin="12,0,0,0" Padding="10,3">
+                                            <TextBlock x:Name="BootState" Text="—" Width="38" TextAlignment="Center" Foreground="{DynamicResource Active}" FontWeight="SemiBold" VerticalAlignment="Center"/>
+                                        </Border>
                                     </StackPanel>
+                                    <Button x:Name="ViewRuntime" Style="{StaticResource Ghost}" Foreground="{DynamicResource Sub}" HorizontalAlignment="Right" VerticalAlignment="Center" ToolTip="查看 Hypervisor、Docker、WSL 2 等运行状态">
+                                        <StackPanel Orientation="Horizontal">
+                                            <TextBlock Text="查看运行状态" VerticalAlignment="Center"/>
+                                            <Path Data="{StaticResource NextIcon}" Style="{StaticResource Line}" Width="8" Height="13" StrokeThickness="1.45" Margin="8,0,0,0"/>
+                                        </StackPanel>
+                                    </Button>
                                 </Grid>
                             </Border>
                         </Grid>
@@ -129,7 +126,7 @@
                     </Grid>
                     <Grid Grid.Row="2" x:Name="Choices" Height="110">
                         <Grid.ColumnDefinitions><ColumnDefinition/><ColumnDefinition Width="16"/><ColumnDefinition/></Grid.ColumnDefinitions>
-                        <Button x:Name="GameChoice" Style="{StaticResource Choice}" AutomationProperties.Name="三角洲模式，关闭 Hypervisor">
+                        <Button x:Name="GameChoice" Style="{StaticResource Choice}" AutomationProperties.Name="三角洲模式，不启动 Hyper-V">
                             <Grid>
                                 <Grid.ColumnDefinitions><ColumnDefinition Width="Auto"/><ColumnDefinition/><ColumnDefinition Width="Auto"/></Grid.ColumnDefinitions>
                                 <Border x:Name="GameLabel" Background="{DynamicResource GameTint}" Width="54" Height="54" CornerRadius="15">
@@ -137,14 +134,14 @@
                                 </Border>
                                 <StackPanel Grid.Column="1" VerticalAlignment="Center" Margin="15,0,0,0">
                                     <TextBlock Text="三角洲模式" FontWeight="SemiBold" FontSize="18"/>
-                                    <TextBlock Text="关闭 Hypervisor" Style="{StaticResource MutedText}" Margin="0,5,0,0"/>
+                                    <TextBlock Text="不启动 Hyper-V" Style="{StaticResource MutedText}" Margin="0,5,0,0"/>
                                 </StackPanel>
                                 <Border x:Name="GameIndicator" Grid.Column="2" Height="25" Width="25" CornerRadius="13" VerticalAlignment="Center">
                                     <Path x:Name="GameMark" Style="{StaticResource Line}" Width="16" Height="16" Data="{StaticResource ArrowIcon}"/>
                                 </Border>
                             </Grid>
                         </Button>
-                        <Button x:Name="DockerChoice" Grid.Column="2" Style="{StaticResource Choice}" AutomationProperties.Name="Docker 模式，自动加载 Hypervisor">
+                        <Button x:Name="DockerChoice" Grid.Column="2" Style="{StaticResource Choice}" AutomationProperties.Name="Docker 模式，自动启动 Hyper-V">
                             <Grid>
                                 <Grid.ColumnDefinitions><ColumnDefinition Width="Auto"/><ColumnDefinition/><ColumnDefinition Width="Auto"/></Grid.ColumnDefinitions>
                                 <Border x:Name="DockerLabel" Background="{DynamicResource DockerTint}" Width="54" Height="54" CornerRadius="15">
@@ -152,7 +149,7 @@
                                 </Border>
                                 <StackPanel Grid.Column="1" VerticalAlignment="Center" Margin="15,0,0,0">
                                     <TextBlock Text="Docker 模式" FontWeight="SemiBold" FontSize="18"/>
-                                    <TextBlock Text="自动加载 Hypervisor" Style="{StaticResource MutedText}" Margin="0,5,0,0"/>
+                                    <TextBlock Text="自动启动 Hyper-V" Style="{StaticResource MutedText}" Margin="0,5,0,0"/>
                                 </StackPanel>
                                 <Border x:Name="DockerIndicator" Grid.Column="2" Height="25" Width="25" CornerRadius="13" VerticalAlignment="Center">
                                     <Path x:Name="DockerMark" Style="{StaticResource Line}" Width="16" Height="16" Data="{StaticResource ArrowIcon}"/>
@@ -203,10 +200,25 @@
                                     <TextBlock x:Name="CpuHint" Style="{StaticResource MutedText}" Margin="0,6,0,0" TextWrapping="Wrap" LineHeight="20"/>
                                 </StackPanel>
                             </Border>
-                            <Border Grid.Column="2" Style="{StaticResource PanelStyle}" Padding="20,18">
+                            <Border Grid.Column="2" Style="{StaticResource PanelStyle}" Padding="18,14">
                                 <Grid>
-                                    <Grid.RowDefinitions><RowDefinition Height="Auto"/><RowDefinition Height="*"/><RowDefinition Height="Auto"/></Grid.RowDefinitions>
-                                    <Grid Margin="0,0,0,10">
+                                    <Grid.RowDefinitions><RowDefinition Height="Auto"/><RowDefinition Height="Auto"/><RowDefinition Height="*"/><RowDefinition Height="Auto"/></Grid.RowDefinitions>
+                                    <Border BorderBrush="{DynamicResource Edge}" BorderThickness="0,0,0,1" Padding="0,0,0,11" Margin="0,0,0,10">
+                                        <Grid>
+                                            <StackPanel Orientation="Horizontal" HorizontalAlignment="Left" ToolTip="根据 Docker Desktop 进程判断。">
+                                                <Path Data="{StaticResource DockerIcon}" Fill="{DynamicResource Docker}" Stretch="Uniform" Width="20" Height="17" Margin="0,0,6,0"/>
+                                                <TextBlock Text="Docker" Style="{StaticResource MutedText}"/>
+                                                <TextBlock x:Name="DockerState" Text="—" FontSize="13" FontWeight="SemiBold" Margin="8,0,0,0" VerticalAlignment="Center"/>
+                                            </StackPanel>
+                                            <Border Height="15" Width="1" HorizontalAlignment="Center" Background="{DynamicResource Edge}"/>
+                                            <StackPanel Orientation="Horizontal" HorizontalAlignment="Right" ToolTip="根据 vmmemWSL 进程判断，通用 vmmem 进程仅标记为待确认。">
+                                                <Path Data="{StaticResource TerminalIcon}" Style="{StaticResource Line}" Stroke="{DynamicResource Sub}" StrokeThickness="1.5" Width="17" Height="16" Margin="0,0,6,0"/>
+                                                <TextBlock Text="WSL 2" Style="{StaticResource MutedText}"/>
+                                                <TextBlock x:Name="WslState" Text="—" FontSize="13" FontWeight="SemiBold" Margin="8,0,0,0" VerticalAlignment="Center"/>
+                                            </StackPanel>
+                                        </Grid>
+                                    </Border>
+                                    <Grid Grid.Row="1" Margin="0,0,0,8">
                                         <StackPanel Orientation="Horizontal">
                                             <Path Style="{StaticResource Line}" Width="18" Height="20" Data="{StaticResource ShieldIcon}" Stroke="{DynamicResource Game}" Margin="0,0,10,0"/>
                                             <TextBlock Text="ACE 反作弊" Style="{StaticResource H2}" FontSize="16"/>
@@ -215,8 +227,8 @@
                                             <TextBlock x:Name="AceState" Text="检测中" FontSize="12"/>
                                         </Border>
                                     </Grid>
-                                    <StackPanel Grid.Row="1" x:Name="AceFields"/>
-                                    <StackPanel Grid.Row="2" Orientation="Horizontal" Margin="0,14,0,0">
+                                    <StackPanel Grid.Row="2" x:Name="AceFields"/>
+                                    <StackPanel Grid.Row="3" Orientation="Horizontal" Margin="0,9,0,0">
                                         <Button x:Name="OpenAce" Padding="12,8">
                                             <StackPanel Orientation="Horizontal">
                                                 <Path Data="{StaticResource FolderIcon}" Style="{StaticResource Line}" Width="15" Height="15" StrokeThickness="1.45" Margin="0,0,7,0"/>
@@ -253,7 +265,7 @@
                         <Path x:Name="RoleIcon" Style="{StaticResource Line}" Data="{StaticResource ShieldIcon}" Width="15" Height="17" Stroke="{DynamicResource Muted}" StrokeThickness="1.55" Margin="0,0,7,0"/>
                         <TextBlock x:Name="Role" Style="{StaticResource MutedText}" Text="管理员权限"/>
                         <Border Width="1" Height="13" Background="{DynamicResource Edge}" Margin="14,0"/>
-                        <TextBlock Text="v2.1.0" FontFamily="{StaticResource MonoFont}" Style="{StaticResource MutedText}" FontSize="12"/>
+                        <TextBlock Text="v2.2.0" FontFamily="{StaticResource MonoFont}" Style="{StaticResource MutedText}" FontSize="12"/>
                     </StackPanel>
                     <StackPanel Orientation="Horizontal" HorizontalAlignment="Right" VerticalAlignment="Center">
                         <TextBlock x:Name="Updated" Style="{StaticResource MutedText}" Margin="0,0,9,0" Text="正在读取系统状态…" FontSize="12"/>

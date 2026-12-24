@@ -1,6 +1,6 @@
 <#
 .SYNOPSIS
-  Compatibility entry point for HyperV-Switch 2.1.
+  Compatibility entry point for HyperV-Switch 2.2.
   -Mode status never elevates. -ReadOnly opens the dashboard without a UAC prompt.
 #>
 [CmdletBinding()]

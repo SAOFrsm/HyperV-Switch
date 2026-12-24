@@ -145,7 +145,9 @@ namespace HyperSwitch
             StatusRow.Height = new GridLength(tiny ? 44 : low ? 54 : 66);
             HeroCopy.Margin = new Thickness(compact ? 22 : 31, 0, 0, 0);
             RuntimeTitle.FontSize = tiny ? 25 : Math.Min(low || compact ? 30 : 36, (width - 2 * horizontal) * .05);
-            RuntimeTitle.Margin = tiny ? new Thickness(0, 0, 0, 1) : new Thickness(0, 6, 0, 7);
+            ModeLine.Margin = tiny ? new Thickness(0, 0, 0, 1) : new Thickness(0, 6, 0, 7);
+            ModeGlyph.Width = RuntimeTitle.FontSize * 1.08;
+            ModeGlyph.Height = RuntimeTitle.FontSize;
             RuntimeCaption.FontSize = low ? 14 : 16;
             ModeContext.FontSize = Kicker.FontSize = tiny ? 12 : 14;
             PhasePill.Padding = tiny ? new Thickness(7, 1, 7, 1) : new Thickness(9, 3, 9, 3);
@@ -252,14 +254,11 @@ namespace HyperSwitch
             if (status != null)
             {
                 ShowArt(emblem);
-                RuntimeTitle.Text = status.Headline;
-                RuntimeTitle.ToolTip = status.RuntimeError ?? "Windows 报告的 Hypervisor 实际加载状态，与 BIOS 中的硬件虚拟化开关分开显示。";
-                ModeContext.Text = status.ModeContext;
-                RuntimeCaption.Text = status.ModeLabel;
-                RuntimeCaption.Margin = new Thickness(emblem == BootKind.Unknown ? 12 : 7, 0, 0, 0);
-                ModeLine.ToolTip = "本次启动参数  " + status.LaunchLabel + "    ·    启动项 (BCD)  " + status.Boot.Label;
-                AutomationProperties.SetName(Artwork, status.ModeContext + " " + status.ModeLabel);
-                bool warning = status.Unresolved || status.NeedsRestart || !status.Hypervisor.HasValue || !status.Boot.Known;
+                RuntimeTitle.Text = status.Boot.Known ? status.ModeLabel : "模式未知";
+                RuntimeTitle.ToolTip = status.Boot.Error ?? "按当前 Windows 启动项中的 hypervisorlaunchtype 显示。";
+                RuntimeCaption.Text = status.StartLabel;
+                AutomationProperties.SetName(Artwork, "当前模式 " + status.ModeLabel);
+                bool warning = status.NeedsRestart || !status.Boot.Known;
                 var color = warning ? "Warn" : game ? "Game" : "Docker";
                 PhasePill.Visibility = Visibility.Visible;
                 PhasePill.Background = BrushOf(color + "Tint");
@@ -268,11 +267,8 @@ namespace HyperSwitch
                     : warning ? "WarnIcon" : status.HasTarget ? "CheckIcon" : "InfoIcon");
                 PhaseIcon.StrokeThickness = warning || !status.HasTarget ? 1.55 : 2.1;
                 PhaseText.Foreground = PhaseIcon.Stroke = Light.Fill = Halo.Fill = BrushOf(color);
-                DockerState.Text = status.DockerLabel;
-                DockerState.SetResourceReference(TextBlock.ForegroundProperty, status.Docker == true ? "Game" : "Text");
-                WslState.Text = status.WslLabel;
-                WslState.SetResourceReference(TextBlock.ForegroundProperty, status.Wsl == true ? "Game" : "Text");
-                BootState.Text = status.Boot.Label;
+                BootBadge.Background = BrushOf(status.HasTarget ? (game ? "GameTint" : "DockerTint") : "Control");
+                BootState.Text = status.Boot.Kind == BootKind.Default ? "默认" : status.Boot.Label;
                 BootStat.ToolTip = status.Boot.Error ?? ("hypervisorlaunchtype  ·  " + status.Boot.Label);
                 RenderNotice();
             }
@@ -303,36 +299,32 @@ namespace HyperSwitch
         void RenderNotice()
         {
             string message = null, action = null;
-            ChoiceHelp.Text = "芯片图标跟随已保存的模式";
+            ChoiceHelp.Text = "仅修改 Hyper-V 启动设置";
             if (!host.CanWrite)
             {
-                message = status.Unresolved ? status.Advice : "只读模式下无法切换，打开管理员模式后可查看完整启动配置。";
+                message = "只读模式下无法切换，打开管理员模式后可查看完整启动配置。";
                 ChoiceHelp.Text = "只读模式下无法切换";
                 action = "以管理员打开";
             }
             else if (!status.Boot.Known)
             {
-                message = status.Unresolved ? status.Advice : "无法读取启动配置，已暂停切换。详情请查看操作日志。";
+                message = "无法读取启动配置，已暂停切换。详情请查看操作日志。";
                 ChoiceHelp.Text = "无法读取启动项，已暂停切换";
                 action = "重新读取";
             }
-            else if (!status.Hypervisor.HasValue)
-            {
-                message = "本次运行状态未知。启动项已读取，可在系统检测中查看详情。";
-                action = "系统检测";
-            }
-            else if (status.Mismatch)
+            else if (status.NeedsRestart)
             {
                 message = status.Advice;
-                action = status.NeedsRestart ? "重启电脑" : "查看原因";
-                if (status.NeedsRestart) ChoiceHelp.Text = "可在重启前改回原模式";
+                action = "重启电脑";
+                if (status.Original == BootKind.Auto || status.Original == BootKind.Off)
+                    ChoiceHelp.Text = "可在重启前改回原模式";
             }
             else if (status.Boot.Kind == BootKind.Default)
             {
                 ChoiceHelp.Text = "当前使用系统默认设置，切换后需重启";
             }
             Notice.Visibility = message == null ? Visibility.Collapsed : Visibility.Visible;
-            NoticeIcon.Data = (Geometry)FindResource(status.Unresolved ? "WarnIcon" : status.NeedsRestart ? "ClockIcon" : "InfoIcon");
+            NoticeIcon.Data = (Geometry)FindResource(status.NeedsRestart ? "ClockIcon" : "InfoIcon");
             NoticeText.Text = message;
             NoticeAction.Content = action;
             Notice.ToolTip = status.Boot.Error;
@@ -361,7 +353,7 @@ namespace HyperSwitch
             RetryDiag.IsEnabled = !inspecting && !lockMain;
             CopyReport.IsEnabled = inspected && !inspecting && status != null;
             if (lockMain || inspecting) StartActivity(); else StopActivity();
-            Updated.Text = writing ? "正在核对启动配置…" : loading ? "正在读取系统状态…" : inspecting ? "正在检测系统…"
+            Updated.Text = writing ? "正在核对启动配置…" : loading ? "正在读取启动项…" : inspecting ? "正在检测系统…"
                 : status == null ? "等待刷新" : "更新于 " + status.Captured.ToString("HH:mm:ss");
         }
 
@@ -385,17 +377,14 @@ namespace HyperSwitch
                 var next = await (initialStatus ?? host.ReadStatus());
                 if (closed) return;
                 status = next;
-                Log("已读取状态  ·  Hypervisor " + status.RuntimeLabel + "  ·  BCD " + status.Boot.Label
+                Log("已读取启动项  ·  hypervisorlaunchtype  " + status.Boot.Label
                     + (initialStatus == null ? "  ·  " + watch.ElapsedMilliseconds + " ms" : ""));
                 if (!status.Boot.Known) Log(status.Boot.Error, true);
-                if (status.Unresolved) Log(status.Advice, true);
-                if (status.Security.Error != null) Log("VBS  ·  " + status.Security.Error, true);
-                if (status.RuntimeError != null) Log("Hypervisor  ·  " + status.RuntimeError, true);
             }
             catch (Exception ex)
             {
                 files.Report(ex);
-                status = new Snapshot { Boot = BootSetting.Failed("读取状态出错。"), RuntimeError = ex.Message };
+                status = new Snapshot(BootSetting.Failed("读取启动项出错。"));
                 Log(ex.Message, true);
             }
             finally

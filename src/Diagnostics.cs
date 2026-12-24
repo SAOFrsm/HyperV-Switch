@@ -17,6 +17,32 @@ namespace HyperSwitch
         internal string Ace;
     }
 
+    // Read-only details. This object is never passed to the mode selector or write path.
+    internal sealed class RuntimeReport
+    {
+        internal BootKind Launch;
+        internal SecurityReport Security = new SecurityReport();
+        internal bool? Hypervisor, Docker, Wsl;
+        internal bool GenericVm;
+        internal string RuntimeError;
+        internal string LaunchLabel
+        {
+            get { return Launch == BootKind.Auto || Launch == BootKind.Off ? Launch.ToString() : "未读到明确参数"; }
+        }
+        internal string RuntimeLabel
+        {
+            get { return Hypervisor == null ? "未知" : Hypervisor.Value ? "已加载" : "未加载"; }
+        }
+        internal string DockerLabel
+        {
+            get { return Docker == null ? "未知" : Docker.Value ? "运行中" : "未运行"; }
+        }
+        internal string WslLabel
+        {
+            get { return Wsl == null ? "未知" : Wsl.Value ? "运行中" : GenericVm ? "待确认" : "未检测到"; }
+        }
+    }
+
     internal sealed class SecurityReport
     {
         internal int? Vbs;
@@ -352,22 +378,26 @@ namespace HyperSwitch
             return ace;
         }
 
-        internal static string Format(Snapshot state, CpuReport cpu, FeatureReport features, AceReport ace)
+        internal static string Format(Snapshot mode, RuntimeReport state, CpuReport cpu, FeatureReport features, AceReport ace)
         {
             var lines = new List<string>();
+            if (mode != null)
+            {
+                lines.Add("当前模式    " + mode.ModeLabel + "  ·  " + mode.Phase);
+                lines.Add("BCD hypervisorlaunchtype    " + mode.Boot.Label);
+                if (!mode.Boot.Known || mode.NeedsRestart) lines.Add(mode.Advice);
+            }
             if (state != null)
             {
-                lines.Add("当前状态    " + state.Headline + "  ·  " + state.Phase);
-                if (state.HasTarget) lines.Add(state.ModeContext + "    " + state.ModeLabel);
+                lines.Add("");
+                lines.Add("运行状态（仅供查看）");
+                lines.Add("Hypervisor    " + state.RuntimeLabel);
                 lines.Add("本次启动 hypervisorlaunchtype    " + state.LaunchLabel);
-                lines.Add("BCD hypervisorlaunchtype    " + state.Boot.Label);
                 lines.Add("基于虚拟化的安全性 (VBS)    " + state.Security.VbsLabel);
                 lines.Add("内存完整性 (HVCI)    " + SecurityReport.Running(state.Security.MemoryIntegrity));
                 lines.Add("凭据保护    " + SecurityReport.Running(state.Security.CredentialGuard));
                 lines.Add("Docker Desktop    " + state.DockerLabel);
                 lines.Add("WSL 2 (vmmemWSL)    " + state.WslLabel);
-                lines.Add(state.Advice);
-                if (!state.Boot.Known && state.Unresolved) lines.Add(state.Boot.Error);
                 if (state.RuntimeError != null) lines.Add(state.RuntimeError);
                 if (state.Security.Error != null) lines.Add("VBS    " + state.Security.Error);
             }

@@ -15,31 +15,38 @@ namespace HyperSwitch
     internal sealed class DemoHost : IHost
     {
         internal Snapshot Data;
-        internal int ReadCount, ChangeCount, RestartCount, FeatureCount, SecurityPageCount;
+        internal RuntimeReport Runtime;
+        internal int ReadCount, ChangeCount, RestartCount, FeatureCount, RuntimeCount, CpuCount, AceCount;
+        internal int Probes { get { return FeatureCount + RuntimeCount + CpuCount + AceCount; } }
         internal bool FailChange, FailedRestart, BadDiagnostics, LongList;
         internal int Delay;
         public bool CanWrite { get; set; }
         internal DemoHost(bool? hv = true, BootKind boot = BootKind.Auto)
         {
             CanWrite = true;
-            Data = new Snapshot { Boot = new BootSetting(boot), Hypervisor = hv, Docker = hv, Wsl = hv,
+            Data = new Snapshot(new BootSetting(boot)) { Captured = DateTime.Today.AddHours(9).AddMinutes(35).AddSeconds(48) };
+            Runtime = new RuntimeReport { Hypervisor = hv, Docker = hv, Wsl = hv,
                 Launch = boot == BootKind.Default ? BootKind.Unknown : boot,
-                Security = SecurityReport.FromRunning(0, new ushort[] { 0 }),
-                Captured = DateTime.Today.AddHours(9).AddMinutes(35).AddSeconds(48) };
+                Security = SecurityReport.FromRunning(0, new ushort[] { 0 }) };
         }
         internal static Snapshot Pending(bool game)
         {
-            var result = new DemoHost(game, game ? BootKind.Off : BootKind.Auto).Data;
-            result.Launch = game ? BootKind.Auto : BootKind.Off;
-            result.ChangedThisBoot = true;
-            return result;
+            return new Snapshot(new BootSetting(game ? BootKind.Off : BootKind.Auto), game ? BootKind.Auto : BootKind.Off)
+                { Captured = DateTime.Today.AddHours(9).AddMinutes(35).AddSeconds(48) };
         }
-        internal static Snapshot AfterRestart()
+        internal static DemoHost AfterRestart()
         {
-            var result = new DemoHost(true, BootKind.Off).Data;
-            result.Docker = result.Wsl = false;
-            result.Security = SecurityReport.FromRunning(2, new ushort[] { 2 });
-            return result;
+            var host = new DemoHost(true, BootKind.Off);
+            host.Runtime.Docker = host.Runtime.Wsl = false;
+            host.Runtime.Security = SecurityReport.FromRunning(2, new ushort[] { 2 });
+            return host;
+        }
+        public async Task<RuntimeReport> ReadRuntime()
+        {
+            ++RuntimeCount;
+            if (Delay > 0) await Task.Delay(Delay);
+            if (BadDiagnostics) throw new Exception("系统检测超时");
+            return Runtime;
         }
         public async Task<Snapshot> ReadStatus()
         {
@@ -50,7 +57,9 @@ namespace HyperSwitch
         {
             ++ChangeCount; if (Delay > 0) await Task.Delay(Delay);
             if (FailChange) return new ChangeResult { Error = "未能核对启动项", Actual = Data.Boot };
-            return new ChangeResult { Actual = new BootSetting(target), Changed = true };
+            if (target == Data.Boot.Kind) return new ChangeResult { Actual = Data.Boot };
+            Data = new Snapshot(new BootSetting(target), Data.Original);
+            return new ChangeResult { Actual = Data.Boot, Changed = true };
         }
         public Task<string> Restart(BootKind expected)
         {
@@ -59,6 +68,7 @@ namespace HyperSwitch
         }
         public async Task<AceReport> ReadAce()
         {
+            ++AceCount;
             if (Delay > 0) await Task.Delay(Delay);
             if (BadDiagnostics) throw new Exception("服务访问受限");
             return new AceReport { Path = @"C:\Program Files\AntiCheatExpert", Version = "30.2.2611.249", Service = "已停止",
@@ -68,6 +78,7 @@ namespace HyperSwitch
         }
         public async Task<CpuReport> ReadCpu()
         {
+            ++CpuCount;
             if (Delay > 0) await Task.Delay(Delay);
             if (BadDiagnostics) throw new Exception("处理器检测超时");
             return new CpuReport { Name = "13th Gen Intel(R) Core(TM) i9-13980HX", Vt = true, Slat = true, Extensions = true };
@@ -82,7 +93,6 @@ namespace HyperSwitch
             return f;
         }
         public void OpenAce() { }
-        public void OpenCoreIsolation() { ++SecurityPageCount; }
     }
 
     internal static partial class TestRunner
@@ -164,18 +174,17 @@ namespace HyperSwitch
             Capture(v, "large-pending", 1170, 800, 96);
             host.Data = DemoHost.Pending(false); v.ReadMain().GetAwaiter().GetResult();
             Capture(v, "pending-docker");
-            host.Data = DemoHost.AfterRestart(); v.ReadMain().GetAwaiter().GetResult();
-            Capture(v, "conflict");
-            Capture(v, "small-conflict", 660, 460, 96);
-            Capture(v, "wide-conflict", 1360, 900, 96);
-            Capture(v, "scaled-conflict", 622, 413, 192);
-            Click(v.NoticeAction); Capture(v, "reason");
-            Click(v.CancelButton); v.ApplyTheme(false);
-            Capture(v, "conflict-light");
+            var rebooted = DemoHost.AfterRestart();
+            host.Data = rebooted.Data; host.Runtime = rebooted.Runtime;
+            v.ReadMain().GetAwaiter().GetResult();
+            Capture(v, "after-restart");
+            Capture(v, "small-game", 660, 460, 96);
+            Capture(v, "wide-game", 1360, 900, 96);
+            Capture(v, "scaled-game", 622, 413, 192);
+            v.ApplyTheme(false); v.ReadDetails(true).GetAwaiter().GetResult();
             CaptureDiagnostics(v, "diag-security");
+            Capture(v, "diag-small", 660, 460, 96);
             v.SelectPage(0); v.ApplyTheme(true);
-            host.Data = new DemoHost(false, BootKind.Auto).Data; v.ReadMain().GetAwaiter().GetResult();
-            Capture(v, "auto-not-running");
             host.Data = new DemoHost(true, BootKind.Default).Data; v.ReadMain().GetAwaiter().GetResult();
             Capture(v, "default");
             host.Data = new DemoHost().Data; v.ReadMain().GetAwaiter().GetResult();
@@ -305,14 +314,13 @@ namespace HyperSwitch
                 capture(1950);
                 Click(v.ConfirmButton);
                 capture(2100);
-                docker.Data = DemoHost.AfterRestart();
+                var restarted = DemoHost.AfterRestart();
+                docker.Data = restarted.Data; docker.Runtime = restarted.Runtime;
                 Click(v.Refresh);
                 capture(2100);
-                Click(v.NoticeAction);
+                Click(v.ViewRuntime);
                 capture(2250);
-                Click(v.CancelButton);
-                docker.Data = new DemoHost(false, BootKind.Off).Data;
-                Click(v.Refresh);
+                Click(v.NavHome);
                 capture(1750);
                 v.ApplyTheme(false);
                 capture(1500);

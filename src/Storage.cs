@@ -69,15 +69,21 @@ namespace HyperSwitch
             catch { return true; }
         }
 
-        internal bool Remember(BootKind kind)
+        internal bool Remember(BootKind kind, BootKind original)
         {
             return Write("last-state.txt", DateTime.Now.ToString("yyyy-MM-dd HH:mm:ss", CultureInfo.InvariantCulture)
-                + " | " + kind.ToString().ToLowerInvariant() + " | " + BootSetting.Mode(kind));
+                + " | " + kind.ToString().ToLowerInvariant() + " | " + BootSetting.Mode(kind) + " | " + original.ToString().ToLowerInvariant());
         }
 
         internal DateTime? LastChange(out BootKind mode)
         {
-            mode = BootKind.Unknown;
+            BootKind original;
+            return LastChange(out mode, out original);
+        }
+
+        DateTime? LastChange(out BootKind mode, out BootKind original)
+        {
+            original = mode = BootKind.Unknown;
             var fields = Read("last-state.txt").Split('|');
             DateTime local;
             if (fields.Length < 2 || !DateTime.TryParseExact(fields[0].Trim(), "yyyy-MM-dd HH:mm:ss",
@@ -88,15 +94,25 @@ namespace HyperSwitch
                 case "auto": mode = BootKind.Auto; break;
                 default: return null;
             }
+            // The optional fourth field preserves the BCD value before the first change this boot.
+            if (fields.Length >= 4)
+                switch (fields[3].Trim().ToLowerInvariant())
+                {
+                    case "off": original = BootKind.Off; break;
+                    case "auto": original = BootKind.Auto; break;
+                    case "default": original = BootKind.Default; break;
+                }
             return local;
         }
 
-        internal bool ChangedThisBoot(BootKind mode)
+        internal BootKind StartingMode(BootKind current)
         {
-            BootKind last;
-            DateTime? when = LastChange(out last);
-            return when.HasValue && last == mode && when.Value.ToUniversalTime() >= BootEstimate
-                && when.Value <= DateTime.Now;
+            if (current != BootKind.Auto && current != BootKind.Off) return current;
+            BootKind last, original;
+            DateTime? when = LastChange(out last, out original);
+            if (when.HasValue && last == current && when.Value.ToUniversalTime() >= BootEstimate && when.Value <= DateTime.Now)
+                return original;
+            return current;
         }
     }
 }
