@@ -2,3 +2,8 @@
 *.ico
 *.pdb
 *.log
+src/bin/
+src/obj/
+tests/output/
+.vs/
+*.user

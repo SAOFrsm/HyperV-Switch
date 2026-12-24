@@ -1,0 +1,33 @@
+<Project xmlns="http://schemas.microsoft.com/developer/msbuild/2003" DefaultTargets="Build" ToolsVersion="4.0">
+  <PropertyGroup>
+    <Configuration Condition="'$(Configuration)'==''">Release</Configuration>
+    <OutputType>WinExe</OutputType>
+    <AssemblyName>HyperV-Switch</AssemblyName>
+    <RootNamespace>HyperSwitch</RootNamespace>
+    <TargetFrameworkVersion>v4.8</TargetFrameworkVersion>
+    <PlatformTarget>x64</PlatformTarget>
+    <Optimize>true</Optimize>
+    <DebugType>none</DebugType>
+    <OutputPath>bin\$(Configuration)\</OutputPath>
+    <ApplicationManifest>app.manifest</ApplicationManifest>
+    <ApplicationIcon Condition="Exists('app.ico')">app.ico</ApplicationIcon>
+    <StartupObject>HyperSwitch.Program</StartupObject>
+    <CodePage>65001</CodePage>
+    <!-- The in-box Framework MSBuild can use the installed runtime even without the developer pack. -->
+    <_TargetFrameworkDirectories Condition="Exists('$(MSBuildToolsPath)\WPF\PresentationFramework.dll')">$(MSBuildToolsPath)\;$(MSBuildToolsPath)\WPF\</_TargetFrameworkDirectories>
+    <_FullFrameworkReferenceAssemblyPaths Condition="'$(_TargetFrameworkDirectories)'!=''">$(_TargetFrameworkDirectories)</_FullFrameworkReferenceAssemblyPaths>
+  </PropertyGroup>
+  <PropertyGroup Condition="'$(Configuration)'=='Test'">
+    <OutputType>Exe</OutputType>
+    <StartupObject>HyperSwitch.TestRunner</StartupObject>
+    <AssemblyName>HyperV-Switch.Tests</AssemblyName>
+    <DefineConstants>TEST</DefineConstants>
+  </PropertyGroup>
+  <ItemGroup>
+    <Reference Include="System;System.Core;System.Xml;System.Xaml;WindowsBase;PresentationCore;PresentationFramework;System.Management;System.ServiceProcess;System.Drawing;UIAutomationTypes;UIAutomationProvider"/>
+    <Page Include="MainView.xaml;Styles.xaml"/>
+    <Compile Include="launcher.cs;Boot.cs;WindowsHost.cs;Diagnostics.cs;Storage.cs;MainView.xaml.cs;MainView.Details.cs;MainView.Actions.cs;Illustration.cs;Theme.cs"/>
+    <Compile Condition="'$(Configuration)'=='Test'" Include="..\tests\*.cs"/>
+  </ItemGroup>
+  <Import Project="$(MSBuildToolsPath)\Microsoft.CSharp.targets" />
+</Project>

@@ -1,81 +1,63 @@
 <#
-    build.ps1 - rebuild HyperV-Switch.exe and HyperV-Switch-Single.cmd from source.
-
-    Requirements: Windows 10/11 with .NET Framework 4.8 (csc.exe ships with the OS).
-
-    Usage:
-        powershell -ExecutionPolicy Bypass -File src\build.ps1
-        powershell -ExecutionPolicy Bypass -File src\build.ps1 -OutDir C:\temp\out
+  Offline release build, Windows 10/11 x64 and .NET Framework 4.8.
+  -Test runs simulated system operations. -Render also captures the test scenarios.
 #>
-param([string]$OutDir = '')
-
+[CmdletBinding()]
+param([string]$OutDir = '', [switch]$Test, [switch]$Render)
 $ErrorActionPreference = 'Stop'
-$src = $PSScriptRoot
-if ([string]::IsNullOrEmpty($OutDir)) { $OutDir = Split-Path -Parent $src }
-if (-not (Test-Path -LiteralPath $OutDir)) { New-Item -ItemType Directory -Path $OutDir -Force | Out-Null }
-
-$ps1 = Join-Path $src 'HyperV-Switch.ps1'
-$cs  = Join-Path $src 'launcher.cs'
-$man = Join-Path $src 'app.manifest'
-$csc = 'C:\Windows\Microsoft.NET\Framework64\v4.0.30319\csc.exe'
-if (-not (Test-Path -LiteralPath $csc)) { throw ('csc.exe not found: ' + $csc) }
-
-# ------------------------------------------------------------------
-# 1) HyperV-Switch-Single.cmd  (base64-embedded copy of the ps1)
-# ------------------------------------------------------------------
-$CRLF = [string][char]13 + [string][char]10
-$b64 = [Convert]::ToBase64String([System.IO.File]::ReadAllBytes($ps1))
-$lines = New-Object System.Collections.Generic.List[string]
-$lines.Add('@echo off')
-$lines.Add('setlocal')
-$lines.Add('rem ============================================================')
-$lines.Add('rem  HyperV-Switch single-file edition (responsive layout)')
-$lines.Add('rem  Embedded PowerShell payload; safe to copy anywhere and double-click.')
-$lines.Add('rem  Payload is extracted to %TEMP%\HyperV-Switch.ps1 then executed.')
-$lines.Add('rem ============================================================')
-$lines.Add('powershell -NoProfile -ExecutionPolicy Bypass -WindowStyle Hidden -Command "$s=''%~f0'';$m=''::B64::'';$l=[IO.File]::ReadAllLines($s);$i=[Array]::IndexOf($l,$m);if($i -lt 0){exit 1};$t=($l[($i+1)..($l.Length-1)] -join '''');$b=[Convert]::FromBase64String($t);$p=Join-Path $env:TEMP ''HyperV-Switch.ps1'';[IO.File]::WriteAllBytes($p,$b);Start-Process -FilePath ''powershell.exe'' -ArgumentList ''-NoProfile'',''-ExecutionPolicy'',''Bypass'',''-WindowStyle'',''Hidden'',''-File'',$p"')
-$lines.Add('exit /b')
-$lines.Add('::B64::')
-for ($i = 0; $i -lt $b64.Length; $i += 76) {
-    $len = [Math]::Min(76, $b64.Length - $i)
-    $lines.Add($b64.Substring($i, $len))
+$root = Split-Path -Parent $PSScriptRoot
+if ([string]::IsNullOrWhiteSpace($OutDir)) { $OutDir = $root }
+$OutDir = $ExecutionContext.SessionState.Path.GetUnresolvedProviderPathFromPSPath($OutDir)
+[void][IO.Directory]::CreateDirectory($OutDir)
+$project = Join-Path $PSScriptRoot 'HyperV-Switch.csproj'
+$msbuild = Join-Path $env:WINDIR 'Microsoft.NET\Framework64\v4.0.30319\MSBuild.exe'
+if (-not (Test-Path -LiteralPath $msbuild)) { throw 'Install the Windows .NET Framework 4.8 runtime (x64).' }
+& (Join-Path $PSScriptRoot 'icon.ps1') -Path (Join-Path $PSScriptRoot 'app.ico')
+function Invoke-SwitchBuild([string]$Configuration) {
+    & $msbuild $project /nologo /verbosity:minimal ("/p:Configuration=" + $Configuration)
+    if ($LASTEXITCODE -ne 0) { throw "MSBuild failed in $Configuration mode ($LASTEXITCODE)." }
 }
-$cmdOut = Join-Path $OutDir 'HyperV-Switch-Single.cmd'
-[System.IO.File]::WriteAllText($cmdOut, ([string]::Join($CRLF, $lines) + $CRLF), (New-Object System.Text.ASCIIEncoding))
-Write-Host ('Wrote ' + $cmdOut)
-
-# ------------------------------------------------------------------
-# 2) hv.ico  (drawn at build time with System.Drawing)
-# ------------------------------------------------------------------
-Add-Type -AssemblyName System.Drawing
-$ico = Join-Path $env:TEMP 'hv-build-icon.ico'
-$sz = 256
-$bmp = New-Object System.Drawing.Bitmap($sz, $sz)
-$g = [System.Drawing.Graphics]::FromImage($bmp)
-$g.SmoothingMode = [System.Drawing.Drawing2D.SmoothingMode]::AntiAlias
-$g.TextRenderingHint = [System.Drawing.Text.TextRenderingHint]::AntiAliasGridFit
-$rect = New-Object System.Drawing.Rectangle(0, 0, $sz, $sz)
-$brush = New-Object System.Drawing.Drawing2D.LinearGradientBrush($rect, [System.Drawing.Color]::FromArgb(37, 99, 235), [System.Drawing.Color]::FromArgb(16, 140, 120), 45.0)
-$g.FillRectangle($brush, $rect)
-$font = New-Object System.Drawing.Font('Segoe UI', 112, [System.Drawing.FontStyle]::Bold, [System.Drawing.GraphicsUnit]::Pixel)
-$sf = New-Object System.Drawing.StringFormat
-$sf.Alignment = [System.Drawing.StringAlignment]::Center
-$sf.LineAlignment = [System.Drawing.StringAlignment]::Center
-$g.DrawString('HV', $font, [System.Drawing.Brushes]::White, (New-Object System.Drawing.RectangleF(0, 10, $sz, $sz)), $sf)
-$g.Dispose()
-$icon = [System.Drawing.Icon]::FromHandle($bmp.GetHicon())
-$fs = [System.IO.File]::Create($ico)
-$icon.Save($fs); $fs.Close()
-$bmp.Dispose()
-Write-Host ('Wrote ' + $ico)
-
-# ------------------------------------------------------------------
-# 3) HyperV-Switch.exe  (C# launcher with the ps1 as an embedded resource)
-# ------------------------------------------------------------------
-$exeOut = Join-Path $OutDir 'HyperV-Switch.exe'
-& $csc /nologo /target:winexe ('/out:' + $exeOut) ('/win32manifest:' + $man) ('/win32icon:' + $ico) ('/resource:' + $ps1 + ',HyperV-Switch.ps1') /optimize+ /r:System.Windows.Forms.dll $cs
-if ($LASTEXITCODE -ne 0) { throw ('csc failed with exit code ' + $LASTEXITCODE) }
-Write-Host ('Wrote ' + $exeOut)
-
-Write-Host ''
-Write-Host 'Done.'
+Invoke-SwitchBuild 'Release'
+if ($Test -or $Render) {
+    Invoke-SwitchBuild 'Test'
+    $runner = Join-Path $PSScriptRoot 'bin\Test\HyperV-Switch.Tests.exe'
+    $reports = Join-Path $root 'tests\output'
+    if ($Test) {
+        & $runner test $reports
+        if ($LASTEXITCODE -ne 0) { throw 'Safety or UI checks failed.' }
+    }
+    if ($Render) {
+        & $runner render $reports
+        if ($LASTEXITCODE -ne 0) { throw 'Rendering failed.' }
+    }
+}
+$exePath = Join-Path $OutDir 'HyperV-Switch.exe'
+$cmdPath = Join-Path $OutDir 'HyperV-Switch-Single.cmd'
+$release = Join-Path $PSScriptRoot 'bin\Release\HyperV-Switch.exe'
+if ($exePath -ne $release) { Copy-Item -LiteralPath $release -Destination $exePath -Force }
+$sha = (Get-FileHash -LiteralPath $exePath -Algorithm SHA256).Hash
+$body = (Get-Content -LiteralPath (Join-Path $PSScriptRoot 'portable.ps1') -Encoding UTF8 |
+    Where-Object { $_ -notmatch '^\s*#' } | ForEach-Object { $_.Trim() }) -join ' '
+$body = $body.Replace('__HASH__', $sha)
+if ($body.Contains('"') -or $body.Contains('%') -or $body.Length -gt 7500) { throw 'CMD command cannot be quoted safely.' }
+$crlf = [string][char]13 + [char]10
+$header = @(
+    '@echo off',
+    'setlocal DisableDelayedExpansion',
+    'rem HyperV-Switch 2.0 standalone edition. Source: src\portable.ps1.',
+    'rem --verify checks the embedded EXE. --status runs read-only diagnostics.',
+    'set "HV_SWITCH_CMD=%~f0"',
+    'set "HV_SWITCH_CHECK=0"',
+    'set "HV_SWITCH_STATUS=0"',
+    'if /i "%~1"=="--verify" set "HV_SWITCH_CHECK=1"',
+    'if /i "%~1"=="--status" set "HV_SWITCH_STATUS=1"',
+    ('"%SystemRoot%\System32\WindowsPowerShell\v1.0\powershell.exe" -NoLogo -NoProfile -NonInteractive -Command "' + $body + '"'),
+    'exit /b %errorlevel%',
+    '::BEGIN-EXE::'
+)
+$payload = [Convert]::ToBase64String([IO.File]::ReadAllBytes($exePath), [Base64FormattingOptions]::InsertLineBreaks)
+[IO.File]::WriteAllText($cmdPath, (($header -join $crlf) + $crlf + $payload + $crlf), [Text.Encoding]::ASCII)
+$cmdSha = (Get-FileHash -LiteralPath $cmdPath -Algorithm SHA256).Hash
+$checksums = @("$sha  HyperV-Switch.exe", "$cmdSha  HyperV-Switch-Single.cmd")
+[IO.File]::WriteAllLines((Join-Path $OutDir 'SHA256SUMS.txt'), $checksums, [Text.Encoding]::ASCII)
+$checksums

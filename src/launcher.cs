@@ -1,159 +1,168 @@
 using System;
+using System.ComponentModel;
 using System.Diagnostics;
 using System.IO;
+using System.Linq;
 using System.Reflection;
-using System.Text;
-using System.Windows.Forms;
+using System.Runtime.InteropServices;
+using System.Threading.Tasks;
+using System.Windows;
 
 [assembly: AssemblyTitle("HyperV-Switch")]
-[assembly: AssemblyDescription("hypervisorlaunchtype switcher: Delta Force / Docker Desktop")]
+[assembly: AssemblyDescription("Windows 虚拟化切换器 · 三角洲 / Docker")]
 [assembly: AssemblyProduct("HyperV-Switch")]
-[assembly: AssemblyCompany("")]
-[assembly: AssemblyVersion("1.4.0.0")]
-[assembly: AssemblyFileVersion("1.4.0.0")]
+[assembly: AssemblyCopyright("© 2026 SAOFrsm")]
+[assembly: AssemblyVersion("2.0.0.0")]
+[assembly: AssemblyFileVersion("2.0.0.0")]
+[assembly: System.Windows.ThemeInfo(ResourceDictionaryLocation.None, ResourceDictionaryLocation.SourceAssembly)]
 
-static class Program
+namespace HyperSwitch
 {
-    private const string ResourceName = "HyperV-Switch.ps1";
-
-    /// <summary>
-    /// Entry point.
-    /// The app manifest requests administrator rights (requireAdministrator),
-    /// so the process is already elevated when Main runs.
-    /// </summary>
-    [STAThread]
-    static int Main(string[] args)
+    internal sealed class Options
     {
-        try
+        internal string Mode = "gui";
+        internal bool SkipReboot, ReadOnly, AfterUac;
+        internal bool Gui { get { return Mode == "gui"; } }
+        internal static Options Parse(string[] values)
         {
-            string dataDir = Path.Combine(
-                Environment.GetFolderPath(Environment.SpecialFolder.LocalApplicationData),
-                "HyperV-Switch");
-            Directory.CreateDirectory(dataDir);
-            string ps1Path = Path.Combine(dataDir, "HyperV-Switch.ps1");
-
-            // ---- read the embedded PowerShell payload ----
-            byte[] payload;
-            using (Stream s = Assembly.GetExecutingAssembly().GetManifestResourceStream(ResourceName))
+            var options = new Options();
+            bool hasMode = false;
+            for (int i = 0; i < values.Length; i++)
             {
-                if (s == null)
+                switch (values[i].ToLowerInvariant())
                 {
-                    Fail("Embedded script resource is missing (" + ResourceName + ").");
-                    return 2;
-                }
-                using (MemoryStream ms = new MemoryStream())
-                {
-                    s.CopyTo(ms);
-                    payload = ms.ToArray();
+                    case "-mode":
+                        if (hasMode || ++i == values.Length) return null;
+                        hasMode = true;
+                        options.Mode = values[i].ToLowerInvariant();
+                        if (!new[] { "gui", "status", "auto", "off", "toggle" }.Contains(options.Mode)) return null;
+                        break;
+                    case "-skiprebootconfirm": options.SkipReboot = true; break;
+                    case "-readonly": options.ReadOnly = true; break;
+                    case "-afteruac": options.AfterUac = true; break;
+                    default: return null;
                 }
             }
+            if (options.ReadOnly && !options.Gui && options.Mode != "status") return null;
+            return options;
+        }
+    }
 
-            // ---- extract only if changed (keeps file write rare) ----
-            bool needWrite = true;
-            if (File.Exists(ps1Path))
+    internal static class Program
+    {
+        [DllImport("kernel32.dll")] static extern bool AttachConsole(uint processId);
+        [DllImport("kernel32.dll")] static extern IntPtr GetStdHandle(int id);
+        [DllImport("kernel32.dll")] static extern uint GetFileType(IntPtr handle);
+
+        internal static Process Elevate(Options options)
+        {
+            string args = "-Mode " + options.Mode + " -AfterUac" + (options.SkipReboot ? " -SkipRebootConfirm" : "");
+            return Process.Start(new ProcessStartInfo(Assembly.GetExecutingAssembly().Location, args)
             {
-                try
+                UseShellExecute = true, Verb = "runas", WorkingDirectory = Environment.SystemDirectory
+            });
+        }
+
+        [STAThread]
+        static int Main(string[] args)
+        {
+            var options = Options.Parse(args);
+            if (options == null) return 2;
+            var storage = new Storage();
+            try
+            {
+                if (!options.Gui && GetFileType(GetStdHandle(-11)) == 0) AttachConsole(0xffffffff);
+                if (!options.Gui)
                 {
-                    byte[] cur = File.ReadAllBytes(ps1Path);
-                    if (cur.Length == payload.Length)
+                    // A WinExe with redirected pipes may have no console for SetConsoleOutputCP.
+                    var utf8 = new System.Text.UTF8Encoding(false);
+                    if (Console.IsOutputRedirected) Console.SetOut(new StreamWriter(Console.OpenStandardOutput(), utf8) { AutoFlush = true });
+                    if (Console.IsErrorRedirected) Console.SetError(new StreamWriter(Console.OpenStandardError(), utf8) { AutoFlush = true });
+                }
+                if (!options.ReadOnly && options.Mode != "status" && !WindowsBoot.IsAdmin())
+                {
+                    if (options.AfterUac) return 5;
+                    try
                     {
-                        bool same = true;
-                        for (int i = 0; i < cur.Length; i++)
+                        using (var elevated = Elevate(options))
                         {
-                            if (cur[i] != payload[i]) { same = false; break; }
+                            if (elevated == null) return 5;
+                            if (options.Gui) return 0;
+                            elevated.WaitForExit();
+                            Console.WriteLine(elevated.ExitCode == 0 ? "操作完成。" : "管理员操作未完成。");
+                            return elevated.ExitCode;
                         }
-                        needWrite = !same;
+                    }
+                    catch (Win32Exception ex)
+                    {
+                        if (ex.NativeErrorCode != 1223) throw;
+                        if (!options.Gui) { Console.Error.WriteLine("已取消管理员授权。"); return 5; }
+                        options.ReadOnly = true;
                     }
                 }
-                catch { needWrite = true; }
+                var host = new WindowsHost(storage, options.ReadOnly || options.Mode == "status");
+                if (!options.Gui) return CommandLine(options, host, storage);
+                return RunWindow(host, storage);
             }
-            if (needWrite) File.WriteAllBytes(ps1Path, payload);
-
-            // ---- build powershell.exe arguments ----
-            StringBuilder arg = new StringBuilder();
-            arg.Append("-NoProfile -ExecutionPolicy Bypass -WindowStyle Hidden -File \"");
-            arg.Append(ps1Path);
-            arg.Append("\"");
-            if (args.Length == 0)
+            catch (Exception ex)
             {
-                arg.Append(" -Mode gui");
+                storage.Report(ex);
+                if (options.Gui) MessageBox.Show(ex.Message, "HyperV-Switch", MessageBoxButton.OK, MessageBoxImage.Error);
+                else Console.Error.WriteLine(ex.Message);
+                return 1;
             }
-            else
-            {
-                foreach (string a in args)
-                {
-                    arg.Append(' ');
-                    arg.Append(QuoteArg(a));
-                }
-            }
-
-            string ps = Path.Combine(
-                Environment.GetFolderPath(Environment.SpecialFolder.System),
-                "WindowsPowerShell\\v1.0\\powershell.exe");
-
-            ProcessStartInfo psi = new ProcessStartInfo();
-            psi.FileName = ps;
-            psi.Arguments = arg.ToString();
-            psi.UseShellExecute = false;
-            psi.CreateNoWindow = true;
-            psi.WindowStyle = ProcessWindowStyle.Hidden;
-            psi.WorkingDirectory = dataDir;
-
-            Process p = Process.Start(psi);
-            if (p == null)
-            {
-                Fail("Could not start Windows PowerShell.");
-                return 3;
-            }
-            return 0;
         }
-        catch (Exception ex)
+
+        static int RunWindow(IHost host, Storage storage, Snapshot justChanged = null)
         {
-            Fail("Startup failed:\r\n" + ex.Message);
-            return 1;
-        }
-    }
-
-    static string QuoteArg(string a)
-    {
-        if (a == null) return "\"\"";
-        if (a.Length == 0) return "\"\"";
-        bool needQuote = false;
-        foreach (char c in a)
-        {
-            if (char.IsWhiteSpace(c) || c == '"') { needQuote = true; break; }
-        }
-        if (!needQuote) return a;
-        StringBuilder sb = new StringBuilder();
-        sb.Append('"');
-        int bs = 0;
-        foreach (char c in a)
-        {
-            if (c == '\\') { bs++; }
-            else if (c == '"')
+            // Overlap read-only probes with WPF startup, then consume the single snapshot on Loaded.
+            var initialStatus = justChanged == null ? host.ReadStatus() : Task.FromResult(justChanged);
+            var app = new Application();
+            app.DispatcherUnhandledException += (sender, e) =>
             {
-                sb.Append('\\', bs * 2);
-                sb.Append("\\\"");
-                bs = 0;
-                continue;
-            }
-            else
-            {
-                if (bs > 0) { sb.Append('\\', bs); bs = 0; }
-            }
-            if (c != '\\' && c != '"') sb.Append(c);
+                storage.Report(e.Exception);
+                e.Handled = true;
+                MessageBox.Show("界面遇到错误，程序将关闭。\n" + e.Exception.Message, "HyperV-Switch",
+                    MessageBoxButton.OK, MessageBoxImage.Error);
+                app.Shutdown(1);
+            };
+            var view = new MainView(host, storage, initialStatus);
+            if (justChanged != null) view.PromptAfterCommand(justChanged.Boot.Kind);
+            return app.Run(view);
         }
-        if (bs > 0) sb.Append('\\', bs * 2);
-        sb.Append('"');
-        return sb.ToString();
-    }
 
-    static void Fail(string msg)
-    {
-        try
+        internal static int CommandLine(Options options, IHost host, Storage storage)
         {
-            MessageBox.Show(msg, "HyperV-Switch", MessageBoxButtons.OK, MessageBoxIcon.Error);
+            var status = host.ReadStatus();
+            if (options.Mode == "status")
+            {
+                var cpu = host.ReadCpu();
+                var ace = host.ReadAce();
+                var features = host.ReadFeatures(false);
+                Task.WaitAll(status, cpu, ace, features);
+                Console.WriteLine(Diagnostics.Format(status.Result, cpu.Result, features.Result, ace.Result));
+                Console.WriteLine("管理员权限    " + (WindowsBoot.IsAdmin() ? "有" : "无"));
+                BootKind last;
+                DateTime? when = storage.LastChange(out last);
+                if (when.HasValue) Console.WriteLine("上次切换    " + when.Value.ToString("g") + "  " + BootSetting.Mode(last));
+                return 0;
+            }
+
+            var state = status.GetAwaiter().GetResult();
+            if (!state.Boot.Known) { Console.Error.WriteLine(state.Boot.Error); return 1; }
+            var desired = options.Mode == "toggle" ? (state.Boot.Kind == BootKind.Off ? BootKind.Auto : BootKind.Off)
+                : (options.Mode == "auto" ? BootKind.Auto : BootKind.Off);
+            var result = host.Apply(state.Boot.Kind, desired).GetAwaiter().GetResult();
+            if (!result.Success) { Console.Error.WriteLine(result.Error); return 1; }
+            Console.WriteLine("BCD hypervisorlaunchtype = " + result.Actual.Label);
+            if (!result.Changed) { Console.WriteLine("已是目标配置，未重复写入。"); return 0; }
+            storage.Remember(desired);
+            if (state.Hypervisor == (desired == BootKind.Auto)) return 0;
+            Console.WriteLine("重启电脑后生效，请先保存工作并停止容器。");
+            if (options.SkipReboot) return 0;
+            state.Boot = result.Actual;
+            state.ChangedThisBoot = true;
+            return RunWindow(host, storage, state);
         }
-        catch { }
     }
 }
