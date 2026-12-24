@@ -44,7 +44,7 @@ $crlf = [string][char]13 + [char]10
 $header = @(
     '@echo off',
     'setlocal DisableDelayedExpansion',
-    'rem HyperV-Switch 2.0 standalone edition. Source: src\portable.ps1.',
+    'rem HyperV-Switch 2.1 standalone edition. Source: src\portable.ps1.',
     'rem --verify checks the embedded EXE. --status runs read-only diagnostics.',
     'set "HV_SWITCH_CMD=%~f0"',
     'set "HV_SWITCH_CHECK=0"',

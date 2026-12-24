@@ -54,6 +54,12 @@ namespace HyperSwitch
             Check(BootSetting.Parse(other + "\r\n\r\n" + loader + "hypervisorlaunchtype Auto").Kind == BootKind.Auto, "select current in multiboot");
             Check(BootSetting.Parse(loader + "\r\n" + loader).Kind == BootKind.Unknown, "ambiguous loader");
             Check(new BootSetting(BootKind.Unknown).Error != null, "unknown has explanation");
+            Check(BootSetting.ParseLaunch(null) == BootKind.Unknown, "no current boot evidence");
+            Check(BootSetting.ParseLaunch("OTHER=A HYPERVISORLAUNCHTYPE=OFF MORE=0") == BootKind.Off, "Off at boot");
+            Check(BootSetting.ParseLaunch("\tHypervisorLaunchType=Auto\r\nTEST") == BootKind.Auto, "Auto at boot");
+            foreach (var input in new[] { "OTHER=OFF", "NOTHYPERVISORLAUNCHTYPE=OFF", "HYPERVISORLAUNCHTYPE=OFFLINE",
+                "HYPERVISORLAUNCHTYPE=AUTO HYPERVISORLAUNCHTYPE=OFF", "HYPERVISORLAUNCHTYPE=" })
+                Check(BootSetting.ParseLaunch(input) == BootKind.Unknown, "ambiguous launch option " + input);
 
             var fake = new FakeStore();
             var result = BootChange.Apply(fake, BootKind.Auto, BootKind.Off);
@@ -95,23 +101,69 @@ namespace HyperSwitch
             }
 
             var s = new Snapshot { Boot = new BootSetting(BootKind.Off), Hypervisor = true };
-            Check(s.CurrentMode == "Docker 模式" && s.NeedsRestart, "runtime wins vs pending game");
+            Check(s.Unresolved && !s.NeedsRestart && s.Phase == "状态不一致", "Off by itself is not pending");
+            s.ChangedThisBoot = true;
+            Check(s.Emblem == BootKind.Off && s.NeedsRestart && s.Headline == "Hypervisor 已开启", "recent write with no launch parameter");
+            s.ChangedThisBoot = false;
             s.Hypervisor = null;
             Check(!s.Mismatch && !s.NeedsRestart && s.RuntimeLabel == "未知", "unknown runtime must stay unknown");
             s.Hypervisor = false;
-            Check(!s.Mismatch && s.CurrentMode == "三角洲模式", "game ready");
+            Check(!s.Mismatch && s.ModeLabel == "三角洲模式" && s.Headline == "Hypervisor 已关闭", "game ready");
             s.Boot = new BootSetting(BootKind.Auto);
             Check(s.Mismatch && !s.NeedsRestart, "auto without hypervisor is not sufficient proof of a pending change");
             s.ChangedThisBoot = true;
             Check(s.NeedsRestart, "fresh docker setting");
             s.Boot = new BootSetting(BootKind.Default);
             Check(!s.NeedsRestart && !s.Mismatch, "implicit default is not a pending change");
+            Check(s.Emblem == BootKind.Unknown, "implicit default has no claimed mode");
             s.Wsl = false; s.GenericVm = true;
             Check(s.WslLabel == "待确认", "vmmem alone is not WSL proof");
             Check(new CpuReport().Virtualization(null) == "未知", "unknown vt");
             Check(new CpuReport { Vt = false }.Virtualization(true) == "已启用", "masked BIOS capability");
             Check(new CpuReport { Vt = false }.Virtualization(null) == "未知", "no false firmware advice");
             Console.WriteLine("Boot state, transitions, invariants: OK");
+        }
+
+        static void TestLaunchEvidence()
+        {
+            var s = DemoHost.AfterRestart();
+            Check(s.Unresolved && s.LaunchConflict && !s.NeedsRestart, "Off applied at boot, HVCI running");
+            Check(s.Phase == "启动后未生效" && s.Advice.Contains("内存完整性") && !s.Advice.Contains("重启"), "no reboot loop");
+            s.ChangedThisBoot = true;
+            Check(!s.NeedsRestart, "matching explicit launch beats a stale local record");
+            s.Launch = BootKind.Auto; s.ChangedThisBoot = false;
+            Check(s.NeedsRestart && !s.Unresolved, "external Off edit since launch");
+            s.Launch = BootKind.Off; s.Boot = BootSetting.Failed("只读");
+            Check(s.Unresolved && s.ModeContext == "本次启动参数" && s.Emblem == BootKind.Off && !s.HasTarget, "read-only evidence kept separate");
+            string report = Diagnostics.Format(s, null, null, null);
+            Check(report.Contains("本次启动 hypervisorlaunchtype    Off") && report.Contains("BCD hypervisorlaunchtype    未知")
+                && report.Contains("内存完整性 (HVCI)    运行中") && !report.Contains("Docker 模式"), "report after failed switch");
+            s.Security = SecurityReport.FromRunning(2u, new uint[] { 1, 3 });
+            Check(s.Security.MemoryIntegrity == false && s.Advice.Contains("凭据保护"), "credential guard without HVCI");
+            s.Security = SecurityReport.FromRunning((ushort)2, new ushort[] { 3 });
+            Check(s.Advice.Contains("VBS") && !s.Advice.Contains("内存完整性"), "other active services");
+            s.Security = SecurityReport.FromRunning(null, null);
+            Check(s.Security.MemoryIntegrity == null && s.Security.VbsLabel == "未知" && !s.Advice.Contains("仍在使用"), "unknown service evidence");
+            s.Security = SecurityReport.FromRunning(1, new ushort[] { 0 });
+            Check(s.Security.VbsLabel == "已启用，未运行" && s.Security.MemoryIntegrity == false, "configured is not running");
+            s.Security = SecurityReport.FromRunning(7, new ushort[] { 1, 2 });
+            Check(s.Security.VbsLabel == "未知" && s.Security.MemoryIntegrity == true && s.Security.CredentialGuard == true,
+                "unrecognized status and simultaneous services");
+            var kinds = new[] { BootKind.Unknown, BootKind.Default, BootKind.Off, BootKind.Auto };
+            foreach (var target in kinds)
+            foreach (var launch in new[] { BootKind.Unknown, BootKind.Off, BootKind.Auto })
+            foreach (var hv in new bool?[] { true, false, null })
+            foreach (bool changed in new[] { true, false })
+            {
+                s = new Snapshot { Boot = new BootSetting(target), Launch = launch, Hypervisor = hv, ChangedThisBoot = changed };
+                Check(!(s.Unresolved && s.NeedsRestart), "reboot and investigation are mutually exclusive");
+                if (hv == null || target == BootKind.Default || target == BootKind.Unknown || hv == (target == BootKind.Auto))
+                    Check(!s.NeedsRestart, "never recommend a redundant restart");
+                else if (launch == target) Check(!s.NeedsRestart && s.Unresolved, "already booted into requested setting");
+                else Check(s.NeedsRestart == (launch != BootKind.Unknown || changed), "pending requires evidence");
+                if (s.HasTarget) Check(s.Emblem == target, "emblem follows saved BCD");
+            }
+            Console.WriteLine("Boot parameters, service evidence and restart matrix: OK");
         }
 
         static void TestOptionsAndStorage()
@@ -189,16 +241,20 @@ namespace HyperSwitch
             v.ApplyTheme(!old);
             Check(host.ReadCount == 1 && host.FeatureCount == 0, "theme has no probes");
             Click(v.GameChoice);
+            var dockerArt = v.Artwork.Children[0];
             Check(v.Overlay.Visibility == Visibility.Visible && v.CautionText.Text.Contains("Docker"), "warn if Docker active");
             Check(host.ChangeCount == 0, "opening the dialog is read-only");
             Click(v.CancelButton);
             Check(v.Overlay.Visibility == Visibility.Collapsed && host.ChangeCount == 0, "cancel changes nothing");
+            Check(v.Artwork.Children[0] == dockerArt && v.ModeGlyph.Data == v.FindResource("DockerIcon"), "cancel keeps whale chip");
             Click(v.GameChoice); Click(v.ConfirmButton);
             Check(host.ChangeCount == 1 && host.RestartCount == 0 && v.Notice.Visibility == Visibility.Visible, "save separately from restart");
-            Check(v.RuntimeTitle.Text == "Docker 模式" && v.BootState.Text == "Off", "show runtime and selected BCD");
+            Check(v.RuntimeTitle.Text == "Hypervisor 已开启" && v.BootState.Text == "Off"
+                && v.ModeContext.Text == "目标模式" && v.RuntimeCaption.Text == "三角洲模式", "separate live state and selected BCD");
+            Check(v.Artwork.Children[0] != dockerArt && v.ModeGlyph.Data == v.FindResource("GameIcon")
+                && v.PhaseText.Text == "待重启" && v.Overlay.Visibility == Visibility.Collapsed, "verified edit reveals game chip immediately");
             Check(!v.GameChoice.IsEnabled && v.DockerChoice.IsEnabled, "undo path available");
-            Click(v.CancelButton);
-            Check(v.Overlay.Visibility == Visibility.Collapsed && host.RestartCount == 0, "later");
+            Check(v.NoticeAction.Content.ToString() == "重启电脑" && host.RestartCount == 0, "explicit restart action");
             Click(v.NoticeAction); Click(v.ConfirmButton);
             Check(v.DelayTrack.Visibility == Visibility.Visible && host.RestartCount == 0, "confirmation starts local countdown");
             v.UpdateCountdown(15).Wait();
@@ -208,12 +264,14 @@ namespace HyperSwitch
             Click(v.DockerChoice); Click(v.ConfirmButton);
             Check(host.ChangeCount == 2 && v.Overlay.Visibility == Visibility.Collapsed &&
                 v.Notice.Visibility == Visibility.Collapsed && host.RestartCount == 0, "reverting current boot suppresses restart");
+            Check(v.Artwork.Children[0] == dockerArt && v.PhaseText.Text == "已生效", "revert restores cached Docker chip");
             host.FailChange = true;
             Click(v.GameChoice); Click(v.ConfirmButton);
             Check(v.DialogTitle.Text.Contains("未完成") && !v.ConfirmButton.IsEnabled && host.RestartCount == 0, "verification failure");
+            Check(v.Artwork.Children[0] == dockerArt, "write failure does not select unverified chip");
             Click(v.CancelButton);
             host.FailChange = false;
-            Click(v.GameChoice); Click(v.ConfirmButton); Click(v.ConfirmButton);
+            Click(v.GameChoice); Click(v.ConfirmButton); Click(v.NoticeAction); Click(v.ConfirmButton);
             v.UpdateCountdown(55).Wait();
             Check(host.RestartCount == 0 && v.DialogTitle.Text.Contains("未完成"), "late tick does not restart after sleep");
             Click(v.CancelButton);
@@ -261,7 +319,23 @@ namespace HyperSwitch
             v.Close();
             host = new DemoHost(false, BootKind.Off);
             v = View(host); Click(v.DockerChoice); Click(v.ConfirmButton);
-            Check(host.ChangeCount == 1 && v.BootState.Text == "Auto" && v.RuntimeTitle.Text == "三角洲模式", "docker pending");
+            Check(host.ChangeCount == 1 && v.BootState.Text == "Auto" && v.RuntimeTitle.Text == "Hypervisor 已关闭"
+                && v.ModeGlyph.Data == v.FindResource("DockerIcon") && v.PhaseText.Text == "待重启", "docker pending");
+            v.Close();
+            host = new DemoHost { Data = DemoHost.AfterRestart() };
+            v = View(host);
+            Check(v.NoticeAction.Content.ToString() == "查看原因" && v.NoticeText.Text.Contains("内存完整性")
+                && v.RuntimeTitle.Text == "Hypervisor 仍在运行" && v.ModeGlyph.Data == v.FindResource("GameIcon"), "no false Docker mode after Off reboot");
+            Click(v.NoticeAction);
+            Check(v.DialogBody.Text.Contains("HVCI") && v.DelayTrack.Visibility == Visibility.Collapsed, "action explains cause");
+            Click(v.ConfirmButton);
+            Check(host.SecurityPageCount == 1 && host.RestartCount == 0 && host.ChangeCount == 0, "security page only after explicit click");
+            Click(v.DockerChoice); Click(v.ConfirmButton);
+            Click(v.GameChoice); Click(v.ConfirmButton);
+            Check(v.NoticeAction.Content.ToString() == "查看原因" && v.Overlay.Visibility == Visibility.Collapsed, "redo already booted Off does not prompt restart");
+            host.Data = new DemoHost(false, BootKind.Auto).Data; Click(v.Refresh);
+            Click(v.NoticeAction); Click(v.ConfirmButton);
+            Check(v.Diag.Visibility == Visibility.Visible && host.RestartCount == 0 && host.SecurityPageCount == 1, "Auto mismatch opens diagnostics");
             v.Close();
             Console.WriteLine("Simulated UI actions, restart and diagnostics: OK");
         }
@@ -287,8 +361,9 @@ namespace HyperSwitch
                 Check(host.FeatureCount == 1, "one lazy request");
                 Click(v.GameChoice); Click(v.ConfirmButton); Click(v.ConfirmButton);
                 Check(host.ChangeCount == 1 && !v.CancelButton.IsEnabled && !v.GameChoice.IsEnabled, "double click guarded");
-                PumpUntil(() => v.CancelButton.IsEnabled);
-                Check(host.RestartCount == 0, "no implicit restart from double click");
+                PumpUntil(() => v.Overlay.Visibility == Visibility.Collapsed);
+                Check(host.RestartCount == 0 && v.PhaseText.Text == "待重启" && v.NoticeAction.IsEnabled,
+                    "return to the dashboard with no implicit restart from double click");
                 v.Close();
                 var closing = new MainView(host, new Storage(Path.Combine(Output, "test-async")));
                 var late = closing.BeginSession();
@@ -342,11 +417,14 @@ namespace HyperSwitch
             foreach (var state in new[] {
                 new DemoHost(true, BootKind.Auto).Data, new DemoHost(false, BootKind.Off).Data,
                 new DemoHost(true, BootKind.Off).Data, new DemoHost(false, BootKind.Auto).Data,
-                new DemoHost(true, BootKind.Default).Data, new DemoHost(null, BootKind.Unknown).Data })
+                new DemoHost(true, BootKind.Default).Data, new DemoHost(null, BootKind.Unknown).Data,
+                DemoHost.AfterRestart(), DemoHost.Pending(true), DemoHost.Pending(false),
+                new DemoHost(null, BootKind.Auto).Data })
             {
                 host.Data = state;
                 v.ReadMain().GetAwaiter().GetResult();
                 foreach (var size in new[] { new Size(550,350), new Size(622,413), new Size(660,460), new Size(700,500), new Size(720,535), new Size(800,540),
+                    new Size(745,595), new Size(710,940), new Size(660,1190), new Size(1160,465),
                     new Size(816,602), new Size(960,690), new Size(1100,795), new Size(1920,1030) })
                 {
                     Layout(v, size.Width, size.Height);
@@ -355,11 +433,21 @@ namespace HyperSwitch
                     Check(last.TranslatePoint(new Point(0, last.ActualHeight), v.Scene).Y <= bottom, "footer clearance " + size);
                     Check(v.HeroCopy.ActualHeight + v.StatusRow.ActualHeight <= v.Hero.ActualHeight, "hero clearance " + size);
                     Check(v.GameChoice.ActualWidth > 285 && v.DockerChoice.ActualWidth > 285, "mode width " + size);
-                    Check(v.RuntimeTitle.ActualWidth < v.Hero.ActualWidth * .48, "title clearance");
+                    Check(v.RuntimeTitle.ActualWidth < v.Hero.ActualWidth * .49, "title clearance " + size + " " + v.RuntimeTitle.Text);
+                    var chip = (FrameworkElement)v.Artwork.Children[0];
+                    var left = chip.TranslatePoint(new Point(chip.ActualWidth * .45, 0), v.Hero).X;
+                    var right = v.RuntimeTitle.TranslatePoint(new Point(v.RuntimeTitle.ActualWidth, 0), v.Hero).X;
+                    Check(left > right + 10, "chip separated from headline " + size);
+                    Check(v.ModeLine.ActualWidth < v.Hero.ActualWidth * .45 && v.PhaseText.ActualHeight > 0, "mode and phase clearance " + size);
                     Check(v.BootState.ActualWidth > 0 && v.WslState.ActualHeight > 0, "status strip");
                     layouts++;
                 }
             }
+            host.Data = new DemoHost().Data;
+            v.ReadMain().GetAwaiter().GetResult();
+            v.SelectPage(1);
+            Layout(v, 816, 602);
+            Check(v.DiagScroll.ScrollableHeight < 2, "default diagnostics fit without scrolling");
             v.Close();
             Console.WriteLine("Responsive layout scenarios: " + layouts + " OK");
         }
@@ -367,6 +455,7 @@ namespace HyperSwitch
         static void Tests()
         {
             TestBoot();
+            TestLaunchEvidence();
             TestOptionsAndStorage();
             TestActions();
             TestCli();

@@ -149,7 +149,8 @@ namespace HyperSwitch
 
         void Field(StackPanel panel, string name, string value, double width = 122, bool positive = false)
         {
-            var row = new Grid { Margin = new Thickness(0, 4, 0, 4) };
+            int gap = panel == AceFields ? 4 : 2;
+            var row = new Grid { Margin = new Thickness(0, gap, 0, gap) };
             row.ColumnDefinitions.Add(new ColumnDefinition { Width = new GridLength(width) });
             row.ColumnDefinitions.Add(new ColumnDefinition());
             var label = new TextBlock { Text = name, FontSize = 13, TextWrapping = TextWrapping.Wrap,
@@ -175,13 +176,17 @@ namespace HyperSwitch
             CpuName.ToolTip = cpu == null ? null : cpu.Error;
             bool? hv = status == null ? null : status.Hypervisor;
             Field(CpuFields, "Hypervisor", status == null ? "检测中" : status.RuntimeLabel, 130, hv == true);
+            Field(CpuFields, "本次启动参数", status == null ? "读取中" : status.LaunchLabel);
             Field(CpuFields, "启动项 (BCD)", status == null ? "读取中" : status.Boot.Label);
+            Field(CpuFields, "虚拟化安全 (VBS)", status == null ? "检测中" : status.Security.VbsLabel, 136);
+            Field(CpuFields, "内存完整性 (HVCI)", status == null ? "检测中" : SecurityReport.Running(status.Security.MemoryIntegrity), 136);
+            if (status != null && status.Security.CredentialGuard == true) Field(CpuFields, "凭据保护", "运行中");
             Field(CpuFields, "VT-x / AMD-V", cpu == null ? "检测中" : cpu.Virtualization(hv));
             Field(CpuFields, "SLAT / VM Monitor", cpu == null ? "检测中" : cpu.Capabilities(hv), 132);
             string hint = null;
             if (status != null && (status.Mismatch || !status.Boot.Known || hv == null)) hint = status.Advice;
             else if (cpu != null && cpu.Vt == false && hv == false) hint = "处理器未报告已启用硬件虚拟化，请核对固件设置。";
-            else if (hv == true) hint = "Hypervisor 运行时，部分 CPU 能力可能无法单独检测。";
+            else if (hv == true) hint = "Hypervisor 可能影响部分 CPU 检测结果。";
             CpuHint.Text = hint;
             CpuHint.Visibility = hint == null ? Visibility.Collapsed : Visibility.Visible;
         }

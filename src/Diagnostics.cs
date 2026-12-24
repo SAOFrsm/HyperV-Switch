@@ -17,6 +17,49 @@ namespace HyperSwitch
         internal string Ace;
     }
 
+    internal sealed class SecurityReport
+    {
+        internal int? Vbs;
+        internal bool? MemoryIntegrity, CredentialGuard;
+        internal string Error;
+
+        // Only running services count. A configured feature may be inactive.
+        internal static SecurityReport FromRunning(object status, Array running)
+        {
+            var report = new SecurityReport();
+            if (status != null)
+            {
+                int code = Convert.ToInt32(status, CultureInfo.InvariantCulture);
+                if (code >= 0 && code <= 2) report.Vbs = code;
+            }
+            if (running != null)
+            {
+                var services = running.Cast<object>().Select(v => Convert.ToInt32(v, CultureInfo.InvariantCulture)).ToArray();
+                report.MemoryIntegrity = services.Contains(2);
+                report.CredentialGuard = services.Contains(1);
+            }
+            return report;
+        }
+
+        internal string VbsLabel
+        {
+            get
+            {
+                switch (Vbs)
+                {
+                    case 0: return "未启用";
+                    case 1: return "已启用，未运行";
+                    case 2: return "运行中";
+                    default: return "未知";
+                }
+            }
+        }
+        internal static string Running(bool? active)
+        {
+            return !active.HasValue ? "未知" : active.Value ? "运行中" : "未运行";
+        }
+    }
+
     internal sealed class AceReport
     {
         internal string Error, Path, Version, Service, StartMode, Drivers, Processes, LastUpdate;
@@ -103,12 +146,35 @@ namespace HyperSwitch
 
     internal static class Diagnostics
     {
-        internal static ManagementObjectSearcher Wmi(string query)
+        internal static ManagementObjectSearcher Wmi(string query, string scope = @"root\CIMV2")
         {
-            return new ManagementObjectSearcher(@"root\CIMV2", query, new EnumerationOptions
+            return new ManagementObjectSearcher(scope, query, new EnumerationOptions
             {
                 ReturnImmediately = true, Rewindable = false, Timeout = TimeSpan.FromSeconds(10)
             });
+        }
+
+        internal static BootKind LaunchParameter()
+        {
+            try
+            {
+                var value = Registry.GetValue(@"HKEY_LOCAL_MACHINE\SYSTEM\CurrentControlSet\Control", "SystemStartOptions", null);
+                return BootSetting.ParseLaunch(value as string);
+            }
+            catch (UnauthorizedAccessException) { }
+            catch (System.Security.SecurityException) { }
+            catch (IOException) { }
+            return BootKind.Unknown;
+        }
+
+        internal static SecurityReport Security()
+        {
+            using (var query = Wmi("SELECT VirtualizationBasedSecurityStatus,SecurityServicesRunning FROM Win32_DeviceGuard",
+                @"root\Microsoft\Windows\DeviceGuard"))
+            using (var rows = query.Get())
+                foreach (ManagementObject row in rows)
+                    using (row) return SecurityReport.FromRunning(row["VirtualizationBasedSecurityStatus"], row["SecurityServicesRunning"] as Array);
+            return new SecurityReport { Error = "Windows 未返回虚拟化安全状态。" };
         }
 
         internal static ProcessReport ReadProcesses(bool includeAce)
@@ -291,13 +357,19 @@ namespace HyperSwitch
             var lines = new List<string>();
             if (state != null)
             {
-                lines.Add("当前模式    " + state.CurrentMode);
-                lines.Add("Hypervisor    " + state.RuntimeLabel);
+                lines.Add("当前状态    " + state.Headline + "  ·  " + state.Phase);
+                if (state.HasTarget) lines.Add(state.ModeContext + "    " + state.ModeLabel);
+                lines.Add("本次启动 hypervisorlaunchtype    " + state.LaunchLabel);
                 lines.Add("BCD hypervisorlaunchtype    " + state.Boot.Label);
+                lines.Add("基于虚拟化的安全性 (VBS)    " + state.Security.VbsLabel);
+                lines.Add("内存完整性 (HVCI)    " + SecurityReport.Running(state.Security.MemoryIntegrity));
+                lines.Add("凭据保护    " + SecurityReport.Running(state.Security.CredentialGuard));
                 lines.Add("Docker Desktop    " + state.DockerLabel);
                 lines.Add("WSL 2 (vmmemWSL)    " + state.WslLabel);
                 lines.Add(state.Advice);
+                if (!state.Boot.Known && state.Unresolved) lines.Add(state.Boot.Error);
                 if (state.RuntimeError != null) lines.Add(state.RuntimeError);
+                if (state.Security.Error != null) lines.Add("VBS    " + state.Security.Error);
             }
             if (cpu != null)
             {

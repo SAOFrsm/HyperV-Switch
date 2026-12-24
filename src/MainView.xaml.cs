@@ -138,12 +138,17 @@ namespace HyperSwitch
             bool tiny = height < (notice ? 532 : 475);
             double horizontal = compact ? 18 : 28;
             double vertical = tiny ? 9 : low ? 14 : notice ? 18 : 24;
-            Body.Margin = new Thickness(horizontal, vertical, horizontal, vertical);
+            Body.Margin = new Thickness(horizontal, 0, horizontal, 0);
+            Home.Margin = new Thickness(0, vertical, 0, vertical);
+            var pageInset = Math.Min(18, vertical);
+            Diag.Margin = Logs.Margin = new Thickness(0, pageInset, 0, pageInset);
             StatusRow.Height = new GridLength(tiny ? 44 : low ? 54 : 66);
             HeroCopy.Margin = new Thickness(compact ? 22 : 31, 0, 0, 0);
-            RuntimeTitle.FontSize = tiny ? 25 : low ? 31 : 36;
+            RuntimeTitle.FontSize = tiny ? 25 : Math.Min(low || compact ? 30 : 36, (width - 2 * horizontal) * .05);
             RuntimeTitle.Margin = tiny ? new Thickness(0, 0, 0, 1) : new Thickness(0, 6, 0, 7);
-            RuntimeCaption.FontSize = low ? 13 : 15;
+            RuntimeCaption.FontSize = low ? 14 : 16;
+            ModeContext.FontSize = Kicker.FontSize = tiny ? 12 : 14;
+            PhasePill.Padding = tiny ? new Thickness(7, 1, 7, 1) : new Thickness(9, 3, 9, 3);
             ChoiceHeading.Margin = new Thickness(0, tiny ? 9 : low ? 13 : notice ? 17 : 24, 0, tiny ? 7 : low ? 9 : 14);
             Choices.Height = tiny ? 72 : low ? 84 : notice ? 94 : 108;
             GameChoice.Padding = DockerChoice.Padding = new Thickness(compact ? 13 : 20, tiny ? 7 : 12, compact ? 12 : 20, tiny ? 7 : 12);
@@ -211,47 +216,64 @@ namespace HyperSwitch
 
         Brush BrushOf(string key) { return (Brush)FindResource(key); }
 
-        void ShowArt(bool game, bool unknown)
+        void ShowArt(BootKind emblem)
         {
+            bool game = emblem == BootKind.Off, unknown = emblem == BootKind.Unknown;
             int index = (dark ? 3 : 0) + (unknown ? 2 : game ? 1 : 0);
             if (art != null && art == illustrations[index]) return;
+            bool changing = art != null && art.Emblem != emblem;
             if (art != null) art.Stop();
             Artwork.Children.Clear();
-            art = illustrations[index] ?? (illustrations[index] = new Illustration(dark, game,
-                unknown ? null : (Geometry)FindResource("DockerIcon")));
+            ModeGlyph.Data = unknown ? null : (Geometry)FindResource(game ? "GameIcon" : "DockerIcon");
+            ModeGlyph.Visibility = unknown ? Visibility.Collapsed : Visibility.Visible;
+            art = illustrations[index] ?? (illustrations[index] = new Illustration(dark, emblem, ModeGlyph.Data));
             Artwork.Opacity = unknown ? .65 : 1;
             Artwork.Children.Add(art.Element);
-            if (shown) AnimateArt();
+            if (shown || changing) AnimateArt(changing && !unknown);
         }
 
-        void AnimateArt()
+        void AnimateArt(bool changing = false)
         {
             if (page == 0 && WindowState != WindowState.Minimized && art != null)
             {
                 artClock.Restart();
-                art.Play();
+                art.Play(changing);
+                if (changing) Motion.Reveal(ModeLine, 5, 230);
             }
         }
 
         void RenderStatus()
         {
-            bool game = status != null && status.Hypervisor == false;
+            var emblem = status == null ? BootKind.Unknown : status.Emblem;
+            bool game = emblem == BootKind.Off;
             var kind = status == null ? BootKind.Unknown : status.Boot.Kind;
-            Resources["Active"] = Resources[status == null || !status.Hypervisor.HasValue ? "Sub" : game ? "Game" : "Docker"];
+            Resources["Active"] = Resources[emblem == BootKind.Unknown ? "Sub" : game ? "Game" : "Docker"];
             Hero.Background = Theme.Hero(dark, game);
             if (status != null)
             {
-                ShowArt(game, !status.Hypervisor.HasValue);
-                RuntimeTitle.Text = status.CurrentMode;
-                RuntimeCaption.Text = status.Hypervisor == null ? "无法确认 Hypervisor 状态" : "Hypervisor " + status.RuntimeLabel;
-                RuntimeCaption.ToolTip = status.RuntimeError;
+                ShowArt(emblem);
+                RuntimeTitle.Text = status.Headline;
+                RuntimeTitle.ToolTip = status.RuntimeError ?? "Windows 报告的 Hypervisor 实际加载状态，与 BIOS 中的硬件虚拟化开关分开显示。";
+                ModeContext.Text = status.ModeContext;
+                RuntimeCaption.Text = status.ModeLabel;
+                RuntimeCaption.Margin = new Thickness(emblem == BootKind.Unknown ? 12 : 7, 0, 0, 0);
+                ModeLine.ToolTip = "本次启动参数  " + status.LaunchLabel + "    ·    启动项 (BCD)  " + status.Boot.Label;
+                AutomationProperties.SetName(Artwork, status.ModeContext + " " + status.ModeLabel);
+                bool warning = status.Unresolved || status.NeedsRestart || !status.Hypervisor.HasValue || !status.Boot.Known;
+                var color = warning ? "Warn" : game ? "Game" : "Docker";
+                PhasePill.Visibility = Visibility.Visible;
+                PhasePill.Background = BrushOf(color + "Tint");
+                PhaseText.Text = status.Phase;
+                PhaseIcon.Data = (Geometry)FindResource(status.NeedsRestart ? "ClockIcon"
+                    : warning ? "WarnIcon" : status.HasTarget ? "CheckIcon" : "InfoIcon");
+                PhaseIcon.StrokeThickness = warning || !status.HasTarget ? 1.55 : 2.1;
+                PhaseText.Foreground = PhaseIcon.Stroke = Light.Fill = Halo.Fill = BrushOf(color);
                 DockerState.Text = status.DockerLabel;
                 DockerState.SetResourceReference(TextBlock.ForegroundProperty, status.Docker == true ? "Game" : "Text");
                 WslState.Text = status.WslLabel;
                 WslState.SetResourceReference(TextBlock.ForegroundProperty, status.Wsl == true ? "Game" : "Text");
                 BootState.Text = status.Boot.Label;
                 BootStat.ToolTip = status.Boot.Error ?? ("hypervisorlaunchtype  ·  " + status.Boot.Label);
-                Light.Fill = Halo.Fill = BrushOf(status.Hypervisor == null ? "Warn" : "Active");
                 RenderNotice();
             }
             bool explicitChoice = kind == BootKind.Auto || kind == BootKind.Off;
@@ -281,15 +303,17 @@ namespace HyperSwitch
         void RenderNotice()
         {
             string message = null, action = null;
-            ChoiceHelp.Text = "切换后需重启电脑";
+            ChoiceHelp.Text = "芯片图标跟随已保存的模式";
             if (!host.CanWrite)
             {
-                message = "只读模式下无法切换，打开管理员模式后可查看完整启动配置。";
+                message = status.Unresolved ? status.Advice : "只读模式下无法切换，打开管理员模式后可查看完整启动配置。";
+                ChoiceHelp.Text = "只读模式下无法切换";
                 action = "以管理员打开";
             }
             else if (!status.Boot.Known)
             {
-                message = "无法读取启动配置，已暂停切换。详情请查看操作日志。";
+                message = status.Unresolved ? status.Advice : "无法读取启动配置，已暂停切换。详情请查看操作日志。";
+                ChoiceHelp.Text = "无法读取启动项，已暂停切换";
                 action = "重新读取";
             }
             else if (!status.Hypervisor.HasValue)
@@ -299,16 +323,16 @@ namespace HyperSwitch
             }
             else if (status.Mismatch)
             {
-                message = status.NeedsRestart ? "下次启动已设为" + BootSetting.Mode(status.Boot.Kind) + "，重启电脑后生效。"
-                    : "已设为 Auto，但尚未加载。若已重启，请检查虚拟化功能。";
-                action = "重启电脑";
-                ChoiceHelp.Text = "选择本次模式可改回启动设置";
+                message = status.Advice;
+                action = status.NeedsRestart ? "重启电脑" : "查看原因";
+                if (status.NeedsRestart) ChoiceHelp.Text = "可在重启前改回原模式";
             }
             else if (status.Boot.Kind == BootKind.Default)
             {
                 ChoiceHelp.Text = "当前使用系统默认设置，切换后需重启";
             }
             Notice.Visibility = message == null ? Visibility.Collapsed : Visibility.Visible;
+            NoticeIcon.Data = (Geometry)FindResource(status.Unresolved ? "WarnIcon" : status.NeedsRestart ? "ClockIcon" : "InfoIcon");
             NoticeText.Text = message;
             NoticeAction.Content = action;
             Notice.ToolTip = status.Boot.Error;
@@ -364,6 +388,8 @@ namespace HyperSwitch
                 Log("已读取状态  ·  Hypervisor " + status.RuntimeLabel + "  ·  BCD " + status.Boot.Label
                     + (initialStatus == null ? "  ·  " + watch.ElapsedMilliseconds + " ms" : ""));
                 if (!status.Boot.Known) Log(status.Boot.Error, true);
+                if (status.Unresolved) Log(status.Advice, true);
+                if (status.Security.Error != null) Log("VBS  ·  " + status.Security.Error, true);
                 if (status.RuntimeError != null) Log("Hypervisor  ·  " + status.RuntimeError, true);
             }
             catch (Exception ex)

@@ -15,7 +15,7 @@ namespace HyperSwitch
     internal sealed class DemoHost : IHost
     {
         internal Snapshot Data;
-        internal int ReadCount, ChangeCount, RestartCount, FeatureCount;
+        internal int ReadCount, ChangeCount, RestartCount, FeatureCount, SecurityPageCount;
         internal bool FailChange, FailedRestart, BadDiagnostics, LongList;
         internal int Delay;
         public bool CanWrite { get; set; }
@@ -23,7 +23,23 @@ namespace HyperSwitch
         {
             CanWrite = true;
             Data = new Snapshot { Boot = new BootSetting(boot), Hypervisor = hv, Docker = hv, Wsl = hv,
+                Launch = boot == BootKind.Default ? BootKind.Unknown : boot,
+                Security = SecurityReport.FromRunning(0, new ushort[] { 0 }),
                 Captured = DateTime.Today.AddHours(9).AddMinutes(35).AddSeconds(48) };
+        }
+        internal static Snapshot Pending(bool game)
+        {
+            var result = new DemoHost(game, game ? BootKind.Off : BootKind.Auto).Data;
+            result.Launch = game ? BootKind.Auto : BootKind.Off;
+            result.ChangedThisBoot = true;
+            return result;
+        }
+        internal static Snapshot AfterRestart()
+        {
+            var result = new DemoHost(true, BootKind.Off).Data;
+            result.Docker = result.Wsl = false;
+            result.Security = SecurityReport.FromRunning(2, new ushort[] { 2 });
+            return result;
         }
         public async Task<Snapshot> ReadStatus()
         {
@@ -66,6 +82,7 @@ namespace HyperSwitch
             return f;
         }
         public void OpenAce() { }
+        public void OpenCoreIsolation() { ++SecurityPageCount; }
     }
 
     internal static partial class TestRunner
@@ -139,18 +156,34 @@ namespace HyperSwitch
             Capture(v, "light");
             v.ApplyTheme(true);
             Capture(v, "game");
-            host.Data = new DemoHost(true, BootKind.Off).Data;
+            host.Data = DemoHost.Pending(true);
             v.ReadMain().GetAwaiter().GetResult();
             Capture(v, "pending");
             Capture(v, "small-pending", 660, 460, 96);
             Capture(v, "scaled-pending", 622, 413, 192);
             Capture(v, "large-pending", 1170, 800, 96);
+            host.Data = DemoHost.Pending(false); v.ReadMain().GetAwaiter().GetResult();
+            Capture(v, "pending-docker");
+            host.Data = DemoHost.AfterRestart(); v.ReadMain().GetAwaiter().GetResult();
+            Capture(v, "conflict");
+            Capture(v, "small-conflict", 660, 460, 96);
+            Capture(v, "wide-conflict", 1360, 900, 96);
+            Capture(v, "scaled-conflict", 622, 413, 192);
+            Click(v.NoticeAction); Capture(v, "reason");
+            Click(v.CancelButton); v.ApplyTheme(false);
+            Capture(v, "conflict-light");
+            CaptureDiagnostics(v, "diag-security");
+            v.SelectPage(0); v.ApplyTheme(true);
+            host.Data = new DemoHost(false, BootKind.Auto).Data; v.ReadMain().GetAwaiter().GetResult();
+            Capture(v, "auto-not-running");
+            host.Data = new DemoHost(true, BootKind.Default).Data; v.ReadMain().GetAwaiter().GetResult();
+            Capture(v, "default");
             host.Data = new DemoHost().Data; v.ReadMain().GetAwaiter().GetResult();
             v.AskChange(BootKind.Off);
             Capture(v, "confirm");
             v.CancelButton.RaiseEvent(new RoutedEventArgs(Button.ClickEvent));
             v.AskChange(BootKind.Off);
-            Click(v.ConfirmButton); Click(v.ConfirmButton);
+            Click(v.ConfirmButton); Click(v.NoticeAction); Click(v.ConfirmButton);
             v.UpdateCountdown(12.1).Wait();
             Capture(v, "countdown");
             Click(v.CancelButton);
@@ -271,17 +304,22 @@ namespace HyperSwitch
                 Click(v.GameChoice);
                 capture(1950);
                 Click(v.ConfirmButton);
-                capture(1400);
+                capture(2100);
+                docker.Data = DemoHost.AfterRestart();
+                Click(v.Refresh);
+                capture(2100);
+                Click(v.NoticeAction);
+                capture(2250);
                 Click(v.CancelButton);
-                capture(1650);
-                Click(v.NavDiag);
-                capture(1400);
-                v.Close();
-                v = View(new DemoHost(false, BootKind.Off));
-                v.ApplyTheme(true); Layout(v, 816, 602);
-                capture(1840);
+                docker.Data = new DemoHost(false, BootKind.Off).Data;
+                Click(v.Refresh);
+                capture(1750);
                 v.ApplyTheme(false);
-                capture(1560);
+                capture(1500);
+                Click(v.DockerChoice);
+                capture(1250);
+                Click(v.ConfirmButton);
+                capture(1850);
                 v.Close();
             }
         }

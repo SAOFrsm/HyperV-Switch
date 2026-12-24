@@ -19,16 +19,19 @@ namespace HyperSwitch
         readonly List<Point[]> circuits = new List<Point[]>();
         readonly List<Ellipse> signals = new List<Ellipse>();
         readonly TranslateTransform top = new TranslateTransform(), mid = new TranslateTransform();
+        readonly ScaleTransform logoScale = new ScaleTransform(1, 1, Cx, 72);
         readonly Image light;
         readonly UIElement sheen;
         readonly TranslateTransform sheenOffset = new TranslateTransform(-190, 0);
         readonly Viewbox viewport;
         internal FrameworkElement Element { get { return viewport; } }
+        internal BootKind Emblem { get; private set; }
 
-        internal Illustration(bool dark, bool game, Geometry docker)
+        internal Illustration(bool dark, BootKind emblem, Geometry symbol)
         {
             this.dark = dark;
-            this.game = game;
+            Emblem = emblem;
+            game = emblem == BootKind.Off;
             accent = Theme.ColorOf(game ? (dark ? "#29F5BA" : "#09AA7D") : (dark ? "#439EFF" : "#3888F8"));
             spark = Theme.ColorOf(game ? (dark ? "#91FFE3" : "#1FAC89") : (dark ? "#91E7FF" : "#398EFA"));
             viewport = new Viewbox { Child = scene, Stretch = Stretch.Uniform, HorizontalAlignment = HorizontalAlignment.Right,
@@ -48,11 +51,8 @@ namespace HyperSwitch
             Layer(dc => Slab(dc, 105, 109, 12, 1)).RenderTransform = mid;
             var lid = new Canvas { Width = W, Height = H, RenderTransform = top };
             scene.Children.Add(lid);
-            Layer(dc =>
-            {
-                Slab(dc, 72, 108, 14, 2);
-                Logo(dc, docker);
-            }, lid);
+            Layer(dc => Slab(dc, 72, 108, 14, 2), lid);
+            Layer(dc => Logo(dc, symbol), lid).RenderTransform = logoScale;
             var clip = new Canvas { Clip = Diamond(72, 107, 0.472), Width = W, Height = H };
             lid.Children.Add(clip);
             var gradient = new LinearGradientBrush
@@ -262,13 +262,13 @@ namespace HyperSwitch
             dc.Pop();
         }
 
-        void Logo(DrawingContext dc, Geometry docker)
+        void Logo(DrawingContext dc, Geometry emblem)
         {
             // Project the mode emblem onto the top plate, maintaining the same viewing angle.
-            var symbol = game ? Geometry.Parse("M12 0 L24 21 H19 L12 8 L7 17 H14 L16 21 H0Z M12 11 L15 16 H9Z") :
-                docker ?? Geometry.Parse("M0,6 L12,0 24,6 12,12 Z M0,11 L3,9.5 12,14 21,9.5 24,11 12,17Z M0,16 L3,14.5 12,19 21,14.5 24,16 12,22Z");
-            var m = game || docker == null ? new Matrix(3.45, 0, 0, 2.16, Cx - 41.4, 47) :
-                new Matrix(3.34, 1.23, -2.32, 1.46, Cx - 12.24, 39.7);
+            var symbol = emblem ?? Geometry.Parse("M0,6 L12,0 24,6 12,12 Z M0,11 L3,9.5 12,14 21,9.5 24,11 12,17Z M0,16 L3,14.5 12,19 21,14.5 24,16 12,22Z");
+            var m = game ? new Matrix(4.0, 0, 0, 2.28, Cx - 48, 43) :
+                emblem == null ? new Matrix(3.45, 0, 0, 2.16, Cx - 41.4, 47) :
+                new Matrix(4.25, .7, -1.48, 2.05, Cx - 34.9, 39.2);
             var shadow = m; shadow.OffsetY += 3;
             dc.PushTransform(new MatrixTransform(shadow));
             dc.DrawGeometry(Ink(Theme.ColorOf(game ? "#005A46" : "#183F9E"), .36), null, symbol);
@@ -280,6 +280,8 @@ namespace HyperSwitch
 
         internal void Stop()
         {
+            logoScale.BeginAnimation(ScaleTransform.ScaleXProperty, null);
+            logoScale.BeginAnimation(ScaleTransform.ScaleYProperty, null);
             top.BeginAnimation(TranslateTransform.YProperty, null);
             mid.BeginAnimation(TranslateTransform.YProperty, null);
             sheenOffset.BeginAnimation(TranslateTransform.XProperty, null);
@@ -292,10 +294,20 @@ namespace HyperSwitch
             }
         }
 
-        internal void Play()
+        internal void Play(bool changing = false)
         {
             Stop();
             if (!Motion.Enabled) return;
+            if (changing)
+            {
+                var appear = new DoubleAnimation(.48, 1, TimeSpan.FromMilliseconds(390))
+                {
+                    EasingFunction = new BackEase { Amplitude = .44, EasingMode = EasingMode.EaseOut },
+                    FillBehavior = FillBehavior.Stop
+                };
+                logoScale.BeginAnimation(ScaleTransform.ScaleXProperty, appear);
+                logoScale.BeginAnimation(ScaleTransform.ScaleYProperty, appear);
+            }
             var wave = new DoubleAnimation(0, -5.5, TimeSpan.FromMilliseconds(1450))
             {
                 AutoReverse = true, RepeatBehavior = new RepeatBehavior(2), FillBehavior = FillBehavior.Stop,

@@ -33,6 +33,27 @@ namespace HyperSwitch
         }
         internal static BootSetting Failed(string error) { return new BootSetting(BootKind.Unknown, error); }
 
+        // SystemStartOptions describes the boot that already happened. It must never
+        // substitute for reading the editable {current} loader before a write.
+        internal static BootKind ParseLaunch(string options)
+        {
+            const string key = "HYPERVISORLAUNCHTYPE=";
+            var result = BootKind.Unknown;
+            if (String.IsNullOrWhiteSpace(options)) return result;
+            foreach (var token in options.Split((char[])null, StringSplitOptions.RemoveEmptyEntries))
+            {
+                if (!token.StartsWith(key, StringComparison.OrdinalIgnoreCase)) continue;
+                if (result != BootKind.Unknown) return BootKind.Unknown;
+                switch (token.Substring(key.Length).ToUpperInvariant())
+                {
+                    case "AUTO": result = BootKind.Auto; break;
+                    case "OFF": result = BootKind.Off; break;
+                    default: return BootKind.Unknown;
+                }
+            }
+            return result;
+        }
+
         // Read the actual current loader. Do not assume that the first/default OS is the running one.
         internal static BootSetting Parse(string output)
         {
@@ -73,26 +94,72 @@ namespace HyperSwitch
     internal sealed class Snapshot
     {
         internal BootSetting Boot = BootSetting.Failed("正在读取启动项");
+        internal BootKind Launch;
+        internal SecurityReport Security = new SecurityReport();
         internal bool? Hypervisor, Docker, Wsl;
         internal bool GenericVm;
         internal string RuntimeError;
         internal DateTime Captured = DateTime.Now;
         internal bool ChangedThisBoot;
+        internal bool HasTarget { get { return Boot.Kind == BootKind.Auto || Boot.Kind == BootKind.Off; } }
+        internal bool HasLaunch { get { return Launch == BootKind.Auto || Launch == BootKind.Off; } }
+        internal string LaunchLabel { get { return HasLaunch ? Launch.ToString() : "未读到明确参数"; } }
+        // If BCD is inaccessible, the chip can still show a known boot parameter,
+        // explicitly labelled as such. Do not infer a Docker selection from VBS.
+        internal BootKind Emblem
+        {
+            get { return HasTarget ? Boot.Kind : !Boot.Known && HasLaunch ? Launch : BootKind.Unknown; }
+        }
         internal bool Mismatch
         {
-            get
-            {
-                return (Boot.Kind == BootKind.Off && Hypervisor == true)
-                    || (Boot.Kind == BootKind.Auto && Hypervisor == false);
-            }
+            get { return HasTarget && Hypervisor.HasValue && Hypervisor.Value != (Boot.Kind == BootKind.Auto); }
         }
         internal bool NeedsRestart
         {
-            get { return Mismatch && (Boot.Kind == BootKind.Off || ChangedThisBoot); }
+            // A matching launch parameter beats a stale note, including when the
+            // user changes back to the launch setting in this very session.
+            get { return Mismatch && (HasLaunch ? Launch != Boot.Kind : ChangedThisBoot); }
         }
-        internal string CurrentMode
+        internal bool LaunchConflict
         {
-            get { return Hypervisor == null ? "状态未知" : Hypervisor.Value ? "Docker 模式" : "三角洲模式"; }
+            get { return HasLaunch && Hypervisor.HasValue && Hypervisor.Value != (Launch == BootKind.Auto); }
+        }
+        internal bool Unresolved { get { return Mismatch && !NeedsRestart || !Boot.Known && LaunchConflict; } }
+        internal string Phase
+        {
+            get
+            {
+                if (!Hypervisor.HasValue) return "检测异常";
+                if (NeedsRestart) return "待重启";
+                if (Unresolved) return LaunchConflict ? "启动后未生效" : "状态不一致";
+                if (!Boot.Known) return "启动项未知";
+                return HasTarget ? "已生效" : "系统默认";
+            }
+        }
+        internal string Headline
+        {
+            get
+            {
+                if (!Hypervisor.HasValue) return "Hypervisor 状态未知";
+                if (Unresolved) return Hypervisor.Value ? "Hypervisor 仍在运行" : "Hypervisor 未加载";
+                return Hypervisor.Value ? "Hypervisor 已开启" : "Hypervisor 已关闭";
+            }
+        }
+        internal string ModeContext
+        {
+            get
+            {
+                if (!HasTarget) return !Boot.Known && HasLaunch ? "本次启动参数" : "启动设置";
+                return Mismatch || !Hypervisor.HasValue ? "目标模式" : "当前模式";
+            }
+        }
+        internal string ModeLabel
+        {
+            get
+            {
+                if (!HasTarget && !Boot.Known && HasLaunch) return LaunchLabel;
+                return BootSetting.Mode(Boot.Kind);
+            }
         }
         internal string RuntimeLabel
         {
@@ -110,10 +177,19 @@ namespace HyperSwitch
         {
             get
             {
+                if (Unresolved)
+                {
+                    if (Hypervisor == false) return (LaunchConflict ? "本次已按 Auto 启动。" : "启动项为 Auto。")
+                        + "请检查硬件虚拟化和 Windows 虚拟机平台。";
+                    var prefix = LaunchConflict ? "本次已按 Off 启动，" : "启动项为 Off，";
+                    if (Security.MemoryIntegrity == true) return prefix + "内存完整性仍在使用 Hypervisor。";
+                    if (Security.CredentialGuard == true) return prefix + "凭据保护仍在使用 Hypervisor。";
+                    if (Security.Vbs == 2) return prefix + "基于虚拟化的安全性 (VBS) 仍在运行。";
+                    return prefix + "请检查 Windows 安全功能和虚拟化环境。";
+                }
                 if (!Boot.Known) return Boot.Error;
                 if (!Hypervisor.HasValue) return "未能检测本次运行状态，请刷新后重试。";
-                if (NeedsRestart) return "重启电脑后，" + BootSetting.Mode(Boot.Kind) + "的设置才会生效。";
-                if (Mismatch) return "已设为 Auto，当前未加载。若已重启，请检查硬件虚拟化和 Windows 功能。";
+                if (NeedsRestart) return "已选择「" + ModeLabel + "」，请重启后确认是否生效。";
                 if (Boot.Kind == BootKind.Default) return "未单独指定启动方式，当前使用系统默认设置。";
                 return "当前运行状态与启动设置一致。";
             }
@@ -181,5 +257,6 @@ namespace HyperSwitch
         Task<CpuReport> ReadCpu();
         Task<FeatureReport> ReadFeatures(bool refresh);
         void OpenAce();
+        void OpenCoreIsolation();
     }
 }

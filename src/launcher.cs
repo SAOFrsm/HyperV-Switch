@@ -12,8 +12,8 @@ using System.Windows;
 [assembly: AssemblyDescription("Windows 虚拟化切换器 · 三角洲 / Docker")]
 [assembly: AssemblyProduct("HyperV-Switch")]
 [assembly: AssemblyCopyright("© 2026 SAOFrsm")]
-[assembly: AssemblyVersion("2.0.0.0")]
-[assembly: AssemblyFileVersion("2.0.0.0")]
+[assembly: AssemblyVersion("2.1.0.0")]
+[assembly: AssemblyFileVersion("2.1.0.0")]
 [assembly: System.Windows.ThemeInfo(ResourceDictionaryLocation.None, ResourceDictionaryLocation.SourceAssembly)]
 
 namespace HyperSwitch
@@ -155,13 +155,17 @@ namespace HyperSwitch
             var result = host.Apply(state.Boot.Kind, desired).GetAwaiter().GetResult();
             if (!result.Success) { Console.Error.WriteLine(result.Error); return 1; }
             Console.WriteLine("BCD hypervisorlaunchtype = " + result.Actual.Label);
-            if (!result.Changed) { Console.WriteLine("已是目标配置，未重复写入。"); return 0; }
-            storage.Remember(desired);
-            if (state.Hypervisor == (desired == BootKind.Auto)) return 0;
-            Console.WriteLine("重启电脑后生效，请先保存工作并停止容器。");
-            if (options.SkipReboot) return 0;
             state.Boot = result.Actual;
+            if (!result.Changed)
+            {
+                Console.WriteLine("已是目标配置，未重复写入。");
+                Console.WriteLine(state.Advice);
+                return 0;
+            }
+            storage.Remember(desired);
             state.ChangedThisBoot = true;
+            Console.WriteLine(state.Advice);
+            if (!state.NeedsRestart || options.SkipReboot) return 0;
             return RunWindow(host, storage, state);
         }
     }
