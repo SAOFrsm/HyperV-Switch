@@ -46,6 +46,12 @@ namespace HyperSwitch
                 if (!status.Boot.Known) { await ReadMain(); return; }
                 if (status.NeedsRestart) RestartPrompt(status.Boot.Kind, false);
             };
+        }
+
+        double promptHeight;
+        void ConfigurePrompt()
+        {
+            Dialog.MaxHeight = promptHeight;
             DialogClose.Click += (s, e) => CancelDialog();
             CancelButton.Click += (s, e) => CancelDialog();
             ConfirmButton.Click += async (s, e) =>
@@ -85,12 +91,23 @@ namespace HyperSwitch
         {
             var shift = new TranslateTransform();
             button.RenderTransform = shift;
+            var arrow = new TranslateTransform();
+            var mark = target == BootKind.Off ? GameMark : DockerMark;
+            mark.RenderTransform = arrow;
+            button.IsEnabledChanged += (s,e) =>
+            {
+                if (button.IsEnabled) return;
+                shift.BeginAnimation(TranslateTransform.YProperty, null);
+                arrow.BeginAnimation(TranslateTransform.XProperty, null);
+                shift.Y = arrow.X = 0;
+            };
             button.MouseEnter += (s, e) =>
             {
                 if (!button.IsEnabled) return;
                 button.BorderBrush = BrushOf(color + "Edge");
                 if (Motion.Enabled)
                 {
+                    Motion.Move(arrow, 4);
                     double from = shift.Y;
                     shift.Y = -3;
                     shift.BeginAnimation(TranslateTransform.YProperty, Motion.Tween(from, -3, 160));
@@ -99,6 +116,7 @@ namespace HyperSwitch
             button.MouseLeave += (s, e) =>
             {
                 if (selectedChoice != button) button.BorderBrush = BrushOf("Edge");
+                Motion.Move(arrow, 0);
                 double from = shift.Y;
                 shift.Y = 0;
                 if (Motion.Enabled) shift.BeginAnimation(TranslateTransform.YProperty, Motion.Tween(from, 0, 160));
@@ -110,6 +128,8 @@ namespace HyperSwitch
                         string primary, Func<Task> action, string cancel = "取消")
         {
             if (closed) return;
+            EndOpening();
+            EnsurePrompt();
             if (Overlay.Visibility != Visibility.Visible) previousFocus = Keyboard.FocusedElement;
             Workspace.IsHitTestVisible = false;
             ToastPanel.Visibility = Visibility.Collapsed;

@@ -7,9 +7,16 @@ namespace HyperSwitch
 {
     internal static class Theme
     {
+        // All colors are internal #RRGGBB or #AARRGGBB literals.
         internal static Color ColorOf(string hex)
         {
-            return (Color)ColorConverter.ConvertFromString(hex);
+            uint result = hex.Length == 7 ? 255u : 0;
+            for (int i=1; i<hex.Length; ++i)
+            {
+                int c = hex[i];
+                result = (result << 4) | (uint)(c <= '9' ? c - '0' : (c & 31) + 9);
+            }
+            return Color.FromArgb((byte)(result>>24), (byte)(result>>16), (byte)(result>>8), (byte)result);
         }
 
         internal static SolidColorBrush Paint(string hex)
@@ -23,54 +30,21 @@ namespace HyperSwitch
         {
             // Both palettes share roles so mode changes do not require rebuilding the visual tree.
             Action<string, string, string> put = (name, night, day) => res[name] = Paint(dark ? night : day);
-            put("Page",       "#101318", "#F4F6F9");
-            put("TopBar",     "#11151B", "#FFFFFF");
-            put("Text",       "#F2F5FB", "#172233");
-            put("Sub",        "#C2CCDB", "#43546B");
-            put("Muted",      "#99A6B8", "#5A697D");
-            put("Edge",       "#2B323E", "#DCE3EB");
-            put("Panel",      "#191E26", "#FFFFFF");
-            put("Control",    "#252D39", "#EFF3F8");
+            Edition.Palette(put);
             put("Scroll",     "#454F60", "#C2CCDA");
-            put("Modal",      "#1C222B", "#FFFFFF");
             put("Hover",      "#11FFFFFF", "#0E1F436E");
-            put("Accent",     "#74B5FF", "#1367D5");
-            put("OnAccent",   "#091525", "#FFFFFF");
-            put("Game",       "#56E0B0", "#007C5C");
-            put("GameEdge",   "#44CFA3", "#159E79");
-            put("GameTint",   "#183D36", "#D9F6ED");
-            put("GamePanel",  "#132A27", "#F0FCF7");
-            put("Docker",     "#72B4FF", "#136BDA");
-            put("DockerEdge", "#579EF6", "#3380EF");
-            put("DockerTint", "#1C395E", "#DCEBFF");
-            put("DockerPanel","#16283F", "#F1F7FF");
-            put("Strip",      "#191F28", "#FFFFFF");
             put("Warn",       "#F7C477", "#884E04");
             put("WarnTint",   "#31291F", "#FFF3DE");
             put("WarnBorder", "#735838", "#D6AC66");
             put("Bad",        "#FF8F8F", "#C13C43");
-            put("LogoA",      "#82C5FF", "#388BFA");
-            put("LogoB",      "#4B99FB", "#1F6AD7");
-            put("LogoC",      "#385EE4", "#2147AF");
             put("Toast",      "#E8F0FC", "#1D2D45");
             put("ToastText",  "#172438", "#FFFFFF");
             res["Active"] = res["Docker"];
-        }
-
-        internal static LinearGradientBrush Hero(bool dark, bool game)
-        {
-            var stops = dark
-                ? (game ? new[] { "#192628", "#16332F", "#102A27" } : new[] { "#192333", "#172D49", "#132540" })
-                : (game ? new[] { "#F6FFFC", "#DCFAEF", "#D0F5E7" } : new[] { "#F6FAFF", "#E2EEFF", "#D5E7FF" });
-            var brush = new LinearGradientBrush
-            {
-                StartPoint = new Point(0, 0.6), EndPoint = new Point(1, 0.35)
-            };
-            brush.GradientStops.Add(new GradientStop(ColorOf(stops[0]), 0));
-            brush.GradientStops.Add(new GradientStop(ColorOf(stops[1]), 0.69));
-            brush.GradientStops.Add(new GradientStop(ColorOf(stops[2]), 1));
-            brush.Freeze();
-            return brush;
+            res["Radius"] = new CornerRadius(Edition.Radius);
+            res["ButtonRadius"] = new CornerRadius(3);
+            res["CardRadius"] = new CornerRadius(4);
+            res["BadgeRadius"] = new CornerRadius(2);
+            res["IconRadius"] = new CornerRadius(3);
         }
     }
 
@@ -96,7 +70,7 @@ namespace HyperSwitch
             var translate = new TranslateTransform();
             element.RenderTransform = translate;
             translate.BeginAnimation(TranslateTransform.YProperty, Tween(offset, 0, duration));
-            element.BeginAnimation(UIElement.OpacityProperty, Tween(0, 1, duration));
+            element.BeginAnimation(UIElement.OpacityProperty, Tween(.68, 1, duration));
         }
 
         internal static void Move(TranslateTransform position, double x)

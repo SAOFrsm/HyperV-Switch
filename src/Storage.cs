@@ -3,7 +3,6 @@ using System.Globalization;
 using System.IO;
 using System.Runtime.InteropServices;
 using System.Text;
-using Microsoft.Win32;
 
 namespace HyperSwitch
 {
@@ -59,14 +58,10 @@ namespace HyperSwitch
 
         internal bool IsDark()
         {
-            string choice = Read("theme.txt", 32);
+            string choice = Read(Edition.Preference, 32);
+            if (choice != "dark" && choice != "light") choice = Read("theme.txt", 32);
             if (choice == "dark" || choice == "light") return choice == "dark";
-            try
-            {
-                var key = @"HKEY_CURRENT_USER\Software\Microsoft\Windows\CurrentVersion\Themes\Personalize";
-                return Convert.ToInt32(Registry.GetValue(key, "AppsUseLightTheme", 1)) == 0;
-            }
-            catch { return true; }
+            return true;
         }
 
         internal bool Remember(BootKind kind, BootKind original)

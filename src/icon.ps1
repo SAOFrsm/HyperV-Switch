@@ -1,4 +1,4 @@
-# Generate a true multi-resolution app icon from the same three layers used in the title bar.
+# Multi-resolution Delta mark matching the title bar.
 param([Parameter(Mandatory=$true)][string]$Path)
 $ErrorActionPreference = 'Stop'
 Add-Type -AssemblyName System.Drawing
@@ -13,9 +13,9 @@ foreach ($size in $sizes) {
         $g.PixelOffsetMode = [Drawing.Drawing2D.PixelOffsetMode]::Half
         $g.ScaleTransform(($size / 32.0), ($size / 32.0))
         $layers = @(
-            @{ Color = '#2752CB'; Coordinates = @(1,22, 5,19.6, 16,26.2, 27,19.6, 31,22, 16,31) },
-            @{ Color = '#2D85FA'; Coordinates = @(1,16, 5,13.6, 16,20.2, 27,13.6, 31,16, 16,25) },
-            @{ Color = '#65BDFF'; Coordinates = @(1,10, 16,1, 31,10, 16,19) }
+            @{ Color = '#0A2722'; Coordinates = @(0,8, 8,0, 32,0, 32,24, 24,32, 0,32) },
+            @{ Color = '#66FFB9'; Coordinates = @(4,24, 15,5, 19,5, 8,24) },
+            @{ Color = '#41EC97'; Coordinates = @(11,24, 19,10, 28,24, 23,24, 19,18, 16,24) }
         )
         foreach ($layer in $layers) {
             $brush = [Drawing.SolidBrush]::new([Drawing.ColorTranslator]::FromHtml($layer.Color))

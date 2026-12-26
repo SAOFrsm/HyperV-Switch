@@ -107,11 +107,12 @@ namespace HyperSwitch
                 Output = Path.GetFullPath(args.Length > 1 ? args[1] : "tests/output");
                 Directory.CreateDirectory(Output);
                 if (args.Length > 0 && args[0] == "render") Render();
+                else if (args.Length > 0 && args[0] == "reel") Reel();
                 else if (args.Length > 0 && args[0] == "bench") Benchmark();
                 else if (args.Length > 0 && args[0] == "profile") Profile();
                 else if (args.Length > 0 && args[0] == "frames") RecordFrames();
                 else if (args.Length > 0 && args[0] == "test") Tests();
-                else throw new ArgumentException("Use render | test | bench | profile | frames");
+                else throw new ArgumentException("Use render | test | bench | profile | frames | reel");
                 return 0;
             }
             catch (Exception ex) { Console.Error.WriteLine(ex); return 1; }
@@ -136,7 +137,7 @@ namespace HyperSwitch
             using (var f = File.Create(Path.Combine(Output, name + ".png"))) png.Save(f);
             Console.WriteLine("{0} {1} x {2}, hero={3:0}x{4:0} choices.y={5:0} footer.y={6:0} scroll={7:0}",
                 name, v.Scene.ActualWidth, v.Scene.ActualHeight, v.Hero.ActualWidth, v.Hero.ActualHeight,
-                v.Choices.TranslatePoint(new Point(), v.Scene).Y, v.Scene.ActualHeight - 54, v.DiagScroll.ScrollableHeight);
+                v.Choices.TranslatePoint(new Point(), v.Scene).Y, v.Scene.ActualHeight - 54, v.DiagScroll == null ? 0 : v.DiagScroll.ScrollableHeight);
         }
 
         static MainView View(DemoHost host)
@@ -199,6 +200,7 @@ namespace HyperSwitch
             v.SelectPage(2);
             Capture(v, "logs");
             var restricted = View(new DemoHost(null, BootKind.Unknown) { CanWrite = false });
+            restricted.EndOpening();
             Capture(restricted, "unknown");
             restricted.Close();
             v.Close();
@@ -211,6 +213,33 @@ namespace HyperSwitch
             v.ApplyTheme(true);
             Capture(v, name + "-dark");
             v.ApplyTheme(false);
+        }
+
+        // Capture the actual WPF entrance and the settled dashboard. This
+        // simulated host never reads or writes the real BCD.
+        static void Reel()
+        {
+            using (var presentation = new HwndSource(new HwndSourceParameters("Opening",1,1) { WindowStyle=0 }))
+            using (var dst = File.Create(Path.Combine(Output,"Opening.bgra")))
+            {
+                presentation.RootVisual = new DrawingVisual();
+                var v = View(new DemoHost(false,BootKind.Off));
+                Layout(v,816,602);
+                var pixels = new byte[816 * 602 * 4];
+                var clock = Stopwatch.StartNew();
+                for (int i=0;i<80;i++)
+                {
+                    int target=i*40;
+                    if (clock.ElapsedMilliseconds<target) PumpUntil(()=>clock.ElapsedMilliseconds>=target);
+                    else Dispatcher.CurrentDispatcher.Invoke(()=>{},DispatcherPriority.Background);
+                    var shot=new RenderTargetBitmap(816,602,96,96,PixelFormats.Pbgra32);
+                    shot.Render(v.Scene);
+                    shot.CopyPixels(pixels,816*4,0);
+                    dst.Write(pixels,0,pixels.Length);
+                }
+                Check(v.OpeningLayer == null, "opening has left the tree");
+                v.Close();
+            }
         }
 
         static void Benchmark()
@@ -241,24 +270,26 @@ namespace HyperSwitch
             var v = View(new DemoHost());
             Layout(v, 816, 602);
             var clock = Stopwatch.StartNew();
-            var layer = (Canvas)((Viewbox)v.Artwork.Children[0]).Child;
-            var lid = (TranslateTransform)layer.Children[layer.Children.Count - 1].RenderTransform;
-            Console.WriteLine("Animations enabled={0}, render tier={1}, attached={2}", Motion.Enabled, RenderCapability.Tier >> 16, lid.HasAnimatedProperties);
+            var lid = (Illustration)v.Artwork.Children[0];
+            Console.WriteLine("Animations enabled={0}, render tier={1}, attached={2}", Motion.Enabled, RenderCapability.Tier >> 16, lid.Playing);
             var render = new RenderTargetBitmap(816,602,96,96,PixelFormats.Pbgra32);
-            double minimumY = 0;
+            double minimumY = 0, maxReveal = 0;
             for (int i = 0; i < 7; i++)
             {
                 int target = 280 * (i + 1);
                 PumpUntil(() => clock.ElapsedMilliseconds >= target);
                 render.Render(v.Scene);
-                minimumY = Math.Min(minimumY, lid.Y);
-                Console.WriteLine("At {0}ms, top layer Y={1:F3}", clock.ElapsedMilliseconds, lid.Y);
+                minimumY = Math.Min(minimumY, lid.Offset);
+                if (v.OpeningLayer != null) maxReveal = Math.Max(maxReveal, v.OpeningLayer.Reveal);
+                Console.WriteLine("At {0}ms, top layer Y={1:F3}", clock.ElapsedMilliseconds, lid.Offset);
             }
+            Check(Motion.Enabled ? maxReveal > 120 : maxReveal == 0, "opening shutters travel with the animation clock");
+            Check(v.OpeningLayer == null && v.HeroScene.Children.Count == 2, "shutters detach after opening");
             PumpUntil(() => clock.ElapsedMilliseconds >= 7000, 6500);
             render.Render(v.Scene);
-            Console.WriteLine("Settled Y={0:F3}; spinner={1}", lid.Y, v.SpinAngle.HasAnimatedProperties);
+            Console.WriteLine("Settled Y={0:F3}; spinner={1}", lid.Offset, v.SpinAngle.HasAnimatedProperties);
             Check(Motion.Enabled ? minimumY < -3 : minimumY == 0, "layer follows OS animation preference");
-            Check(Math.Abs(lid.Y) < .05 && !v.SpinAngle.HasAnimatedProperties, "idle animations stopped");
+            Check(Math.Abs(lid.Offset) < .05 && !v.SpinAngle.HasAnimatedProperties && !lid.Playing, "idle animations stopped");
             var p = Process.GetCurrentProcess();
             p.Refresh();
             var baseline = p.TotalProcessorTime;
@@ -270,7 +301,12 @@ namespace HyperSwitch
             p.Refresh();
             Console.WriteLine("Idle CPU over 5 s = {0:F2} ms, private={1:F1} MB", (p.TotalProcessorTime - baseline).TotalMilliseconds,
                 p.PrivateMemorySize64 / 1048576.0);
-            v.Close();
+            Click(v.Refresh);
+            Check((!Motion.Enabled || lid.Playing) && v.OpeningLayer == null, "refresh replays only the radar");
+            Click(v.NavLog);
+            Check(!lid.Playing, "leaving the home tab stops its animation");
+            Click(v.NavHome); v.Close();
+            Check(!lid.Playing, "closing releases active animation clocks");
         }
 
         // Optional demonstration. Runs the compiled view on the WPF clock using only DemoHost data.
@@ -281,11 +317,8 @@ namespace HyperSwitch
                 presentation.RootVisual = new DrawingVisual();
                 var docker = new DemoHost();
                 var v = View(docker);
-                v.ApplyTheme(true);
                 Layout(v, 816, 602);
                 var clock = Stopwatch.StartNew();
-                PumpUntil(() => clock.ElapsedMilliseconds > 240);
-                Click(v.Refresh);
                 int count = 0;
                 Action<int> capture = duration =>
                 {

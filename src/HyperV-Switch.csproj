@@ -26,7 +26,7 @@
   <ItemGroup>
     <Reference Include="System;System.Core;System.Xml;System.Xaml;WindowsBase;PresentationCore;PresentationFramework;System.Management;System.ServiceProcess;System.Drawing;UIAutomationTypes;UIAutomationProvider"/>
     <Page Include="MainView.xaml;Styles.xaml"/>
-    <Compile Include="launcher.cs;Boot.cs;WindowsHost.cs;Diagnostics.cs;Storage.cs;MainView.xaml.cs;MainView.Details.cs;MainView.Actions.cs;Illustration.cs;Theme.cs"/>
+    <Compile Include="launcher.cs;Boot.cs;WindowsHost.cs;Diagnostics.cs;Storage.cs;MainView.xaml.cs;MainView.Details.cs;MainView.Actions.cs;MainView.Panes.cs;EditionUI.cs;Illustration.cs;Delta.cs;Startup.cs;Theme.cs"/>
     <Compile Condition="'$(Configuration)'=='Test'" Include="..\tests\*.cs"/>
   </ItemGroup>
   <Import Project="$(MSBuildToolsPath)\Microsoft.CSharp.targets" />

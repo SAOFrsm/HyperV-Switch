@@ -188,8 +188,10 @@ namespace HyperSwitch
             Check(Options.Parse(new[] { "-other" }) == null, "unknown options rejected");
             var path = Path.Combine(Output, "isolated");
             var files = new Storage(path);
-            Check(files.Write("theme.txt", "dark") && files.IsDark(), "v1 dark preference");
-            Check(files.Write("theme.txt", "light") && !files.IsDark(), "toggle preference");
+            files.Write(Edition.Preference, "");
+            Check(files.Write("theme.txt", "light") && !files.IsDark(), "legacy theme retained on upgrade");
+            Check(files.Write(Edition.Preference, "dark") && files.IsDark(), "edition dark preference");
+            Check(files.Write(Edition.Preference, "light") && !files.IsDark(), "toggle preference");
             Check(files.Write("last-state.txt", "2026-12-22 09:19:30 | off | 三角洲模式（关闭虚拟化）"), "legacy note");
             BootKind kind;
             Check(files.LastChange(out kind).HasValue && kind == BootKind.Off, "v1 note parsed");
@@ -256,14 +258,22 @@ namespace HyperSwitch
             var host = new DemoHost();
             var v = View(host);
             Check(host.ReadCount == 1 && host.FeatureCount == 0, "one initial status, deferred diagnostics");
+            Check(!Motion.Enabled || v.OpeningLayer != null, "entrance starts with an immediate result");
             Check(v.GameChoice.IsEnabled && !v.DockerChoice.IsEnabled, "current setting cannot be applied twice");
+            Check(v.Diag.Children.Count == 0 && v.Logs.Children.Count == 0 && v.Overlay.Children.Count == 0,
+                "startup avoids hidden panels and log rows");
+            Check(v.Kicker.Text == "当前启动模式" && v.BuildLabel.Text.EndsWith(Edition.Name.ToUpperInvariant()),
+                "the window identifies its edition and verified setting");
             bool old = v.ThemeButton.ToolTip.ToString().Contains("浅色");
             v.ApplyTheme(!old);
             Check(host.ReadCount == 1 && host.FeatureCount == 0, "theme has no probes");
+            Check(v.OpeningLayer == null, "a palette change dismisses the entry layer");
             Click(v.GameChoice);
             var dockerArt = v.Artwork.Children[0];
             Check(v.Overlay.Visibility == Visibility.Visible && v.CautionText.Text.Contains("Docker"), "general impact statement without process probe");
-            Check(host.ChangeCount == 0, "opening the dialog is read-only");
+            Check(host.ChangeCount == 0 && v.OpeningLayer == null, "opening the dialog is read-only");
+            Check(v.Diag.Children.Count == 0 && v.Logs.Children.Count == 0 && v.Overlay.Children.Count == 1,
+                "only the requested pane is created");
             Click(v.CancelButton);
             Check(v.Overlay.Visibility == Visibility.Collapsed && host.ChangeCount == 0, "cancel changes nothing");
             Check(v.Artwork.Children[0] == dockerArt && v.ModeGlyph.Data == v.FindResource("DockerIcon"), "cancel keeps whale chip");
@@ -274,6 +284,7 @@ namespace HyperSwitch
             Check(v.Artwork.Children[0] != dockerArt && v.ModeGlyph.Data == v.FindResource("GameIcon")
                 && v.PhaseText.Text == "待重启" && v.Overlay.Visibility == Visibility.Collapsed, "verified edit reveals game chip immediately");
             Check(!v.GameChoice.IsEnabled && v.DockerChoice.IsEnabled, "undo path available");
+            Check(v.Kicker.Text == "下次启动模式", "pending is not reported as the current boot");
             Check(v.NoticeAction.Content.ToString() == "重启电脑" && host.RestartCount == 0, "explicit restart action");
             Click(v.NoticeAction); Click(v.ConfirmButton);
             Check(v.DelayTrack.Visibility == Visibility.Visible && host.RestartCount == 0, "confirmation starts local countdown");
@@ -319,7 +330,9 @@ namespace HyperSwitch
             host.BadDiagnostics = true; Click(v.RetryDiag);
             Check(v.AceState.Text == "检测失败" && v.CacheText.Text == "读取失败" && v.RetryDiag.IsEnabled,
                 "diagnostic failure isolated and retryable");
-            Click(v.NavLog); Click(v.ClearLog);
+            Click(v.NavLog);
+            Check(v.LogItems.Children.Count > 2 && v.CopyLog.IsEnabled && v.LastChangeText.Text.Length > 0, "history replays startup entries");
+            Click(v.ClearLog);
             Check(!v.CopyLog.IsEnabled, "session log emptied");
             for (int i = 0; i < 105; ++i) v.ReadMain().GetAwaiter().GetResult();
             Check(v.LogItems.Children.Count == 100, "session history bounded");
@@ -356,10 +369,15 @@ namespace HyperSwitch
                 var v = new MainView(host, new Storage(Path.Combine(Output, "test-async")), first);
                 var start = v.BeginSession(first);
                 Check(!v.GameChoice.IsEnabled && !v.Refresh.IsEnabled, "startup interlock");
+                Check((v.OpeningLayer != null) == Motion.Enabled && host.Probes == 0, "opening starts independently of delayed read");
+                Check(!Motion.Enabled || !v.OpeningLayer.IsHitTestVisible, "opening does not swallow input");
                 PumpUntil(() => start.IsCompleted); start.GetAwaiter().GetResult();
-                Check(host.ReadCount == 1, "preloaded snapshot used exactly once");
+                Check(host.ReadCount == 1 && v.GameChoice.IsEnabled, "preloaded snapshot unlocks controls immediately");
+                v.BeginSession().GetAwaiter().GetResult();
+                Check(host.ReadCount == 1, "entry sequence runs once");
                 Click(v.NavDiag);
                 Check(!v.RetryDiag.IsEnabled && !v.CopyReport.IsEnabled && !v.Refresh.IsEnabled, "diagnostic refresh interlock");
+                Check(v.OpeningLayer == null, "page change interrupts opening");
                 Click(v.NavHome);
                 Check(v.Home.Visibility == Visibility.Visible && v.GameChoice.IsEnabled, "navigation during asynchronous WMI");
                 PumpUntil(() => v.RetryDiag.IsEnabled);
@@ -373,7 +391,7 @@ namespace HyperSwitch
                 var closing = new MainView(host, new Storage(Path.Combine(Output, "test-async")));
                 var late = closing.BeginSession();
                 closing.Close(); PumpUntil(() => late.IsCompleted);
-                Check(late.Status == TaskStatus.RanToCompletion, "close while status is loading");
+                Check(late.Status == TaskStatus.RanToCompletion && closing.OpeningLayer == null, "close while status is loading");
             }
             finally { SynchronizationContext.SetSynchronizationContext(prev); }
             Console.WriteLine("Dispatcher concurrency and teardown: OK");
@@ -457,6 +475,9 @@ namespace HyperSwitch
             v.SelectPage(1);
             Layout(v, 816, 602);
             Check(v.DiagScroll.ScrollableHeight < 2, "default diagnostics fit without scrolling");
+            var diag = v.Diag.Children[0];
+            v.SelectPage(0); v.SelectPage(1);
+            Check(v.Diag.Children.Count == 1 && v.Diag.Children[0] == diag, "reuse deferred panels");
             v.Close();
             Console.WriteLine("Responsive layout scenarios: " + layouts + " OK");
         }

@@ -8,12 +8,12 @@ using System.Runtime.InteropServices;
 using System.Threading.Tasks;
 using System.Windows;
 
-[assembly: AssemblyTitle("HyperV-Switch")]
-[assembly: AssemblyDescription("Windows 虚拟化切换器 · 三角洲 / Docker")]
+[assembly: AssemblyTitle("HyperV-Switch · 三角洲战术版")]
+[assembly: AssemblyDescription("Windows 虚拟化切换器 · 三角洲战术版")]
 [assembly: AssemblyProduct("HyperV-Switch")]
 [assembly: AssemblyCopyright("© 2026 SAOFrsm")]
-[assembly: AssemblyVersion("2.2.0.0")]
-[assembly: AssemblyFileVersion("2.2.0.0")]
+[assembly: AssemblyVersion("2.3.1.0")]
+[assembly: AssemblyFileVersion("2.3.1.0")]
 [assembly: System.Windows.ThemeInfo(ResourceDictionaryLocation.None, ResourceDictionaryLocation.SourceAssembly)]
 
 namespace HyperSwitch

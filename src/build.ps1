@@ -14,8 +14,20 @@ $msbuild = Join-Path $env:WINDIR 'Microsoft.NET\Framework64\v4.0.30319\MSBuild.e
 if (-not (Test-Path -LiteralPath $msbuild)) { throw 'Install the Windows .NET Framework 4.8 runtime (x64).' }
 & (Join-Path $PSScriptRoot 'icon.ps1') -Path (Join-Path $PSScriptRoot 'app.ico')
 function Invoke-SwitchBuild([string]$Configuration) {
-    & $msbuild $project /nologo /verbosity:minimal ("/p:Configuration=" + $Configuration)
-    if ($LASTEXITCODE -ne 0) { throw "MSBuild failed in $Configuration mode ($LASTEXITCODE)." }
+    $originalTemp = $env:TEMP
+    $originalTmp = $env:TMP
+    try {
+        # Framework MSBuild treats braces in a temp path as format specifiers.
+        if (($env:TEMP + $env:TMP) -match '[{}]') {
+            $env:TEMP = [IO.Directory]::CreateDirectory((Join-Path $PSScriptRoot 'obj\temp')).FullName
+            $env:TMP = $env:TEMP
+        }
+        & $msbuild $project /nologo /verbosity:minimal ("/p:Configuration=" + $Configuration)
+        if ($LASTEXITCODE -ne 0) { throw "MSBuild failed in $Configuration mode ($LASTEXITCODE)." }
+    } finally {
+        $env:TEMP = $originalTemp
+        $env:TMP = $originalTmp
+    }
 }
 Invoke-SwitchBuild 'Release'
 if ($Test -or $Render) {
@@ -44,7 +56,7 @@ $crlf = [string][char]13 + [char]10
 $header = @(
     '@echo off',
     'setlocal DisableDelayedExpansion',
-    'rem HyperV-Switch 2.2 standalone edition. Source: src\portable.ps1.',
+    'rem HyperV-Switch 2.3.1 Delta. Source: src\portable.ps1.',
     'rem --verify checks the embedded EXE. --status runs read-only diagnostics.',
     'set "HV_SWITCH_CMD=%~f0"',
     'set "HV_SWITCH_CHECK=0"',

@@ -24,9 +24,9 @@
                     <StackPanel Orientation="Horizontal" VerticalAlignment="Center">
                         <Viewbox Width="31" Height="31" Margin="0,0,11,0">
                             <Canvas Width="32" Height="32">
-                                <Path Data="M1,10 L16,1 31,10 16,19 Z" Fill="{DynamicResource LogoA}"/>
-                                <Path Data="M1,16 L5,13.6 16,20.2 27,13.6 31,16 16,25 Z" Fill="{DynamicResource LogoB}"/>
-                                <Path Data="M1,22 L5,19.6 16,26.2 27,19.6 31,22 16,31Z" Fill="{DynamicResource LogoC}"/>
+                                <Path x:Name="BrandBase" Fill="{DynamicResource LogoC}"/>
+                                <Path x:Name="BrandMid" Fill="{DynamicResource LogoB}"/>
+                                <Path x:Name="BrandTop" Fill="{DynamicResource LogoA}"/>
                             </Canvas>
                         </Viewbox>
                         <TextBlock x:Name="Brand" Text="HyperV Switch" FontFamily="Segoe UI Semibold" FontSize="19" MinWidth="135" VerticalAlignment="Center"/>
@@ -69,17 +69,16 @@
                     <Border x:Name="Hero" Style="{StaticResource PanelStyle}" ClipToBounds="True">
                         <Grid>
                             <Grid.RowDefinitions><RowDefinition Height="*"/><RowDefinition x:Name="StatusRow" Height="68"/></Grid.RowDefinitions>
-                            <Grid>
-                                <Grid.ColumnDefinitions><ColumnDefinition Width="22*"/><ColumnDefinition Width="78*"/></Grid.ColumnDefinitions>
-                                <Grid x:Name="Artwork" Grid.Column="1" ClipToBounds="True" IsHitTestVisible="False" Margin="0,0,1,0"/>
-                                <StackPanel x:Name="HeroCopy" Grid.ColumnSpan="2" VerticalAlignment="Center" HorizontalAlignment="Left" Margin="31,0,0,0">
+                            <Grid x:Name="HeroScene">
+                                <Grid x:Name="Artwork" ClipToBounds="True" IsHitTestVisible="False"/>
+                                <StackPanel x:Name="HeroCopy" VerticalAlignment="Center" HorizontalAlignment="Left" Margin="31,0,0,0">
                                     <StackPanel Orientation="Horizontal" VerticalAlignment="Center">
                                         <Grid Width="14" Height="14" Margin="0,0,7,0">
                                             <Ellipse x:Name="Halo" Fill="{DynamicResource Active}" Opacity=".18"/>
                                             <Ellipse x:Name="Light" Fill="{DynamicResource Active}" Width="7" Height="7"/>
                                         </Grid>
-                                        <TextBlock x:Name="Kicker" Text="当前模式" VerticalAlignment="Center" Foreground="{DynamicResource Sub}" FontSize="14" FontWeight="SemiBold"/>
-                                        <Border x:Name="PhasePill" Margin="12,0,0,0" Padding="9,3" CornerRadius="8" Visibility="Collapsed">
+                                        <TextBlock x:Name="Kicker" Text="当前启动模式" VerticalAlignment="Center" Foreground="{DynamicResource Sub}" FontSize="14" FontWeight="SemiBold"/>
+                                        <Border x:Name="PhasePill" Margin="12,0,0,0" Padding="9,3" CornerRadius="{DynamicResource BadgeRadius}" Visibility="Collapsed">
                                             <StackPanel Orientation="Horizontal">
                                                 <Path x:Name="PhaseIcon" Style="{StaticResource Line}" Width="13" Height="13" Margin="0,0,5,0" StrokeThickness="1.6"/>
                                                 <TextBlock x:Name="PhaseText" FontSize="12" FontWeight="SemiBold" VerticalAlignment="Center" AutomationProperties.LiveSetting="Polite"/>
@@ -96,7 +95,7 @@
                                     </StackPanel>
                                 </StackPanel>
                             </Grid>
-                            <Border Grid.Row="1" Background="{DynamicResource Strip}" CornerRadius="0,0,15,15" BorderBrush="{DynamicResource Edge}" BorderThickness="0,1,0,0">
+                            <Border Grid.Row="1" x:Name="InfoStrip" Background="{DynamicResource Strip}" BorderBrush="{DynamicResource Edge}" BorderThickness="0,1,0,0">
                                 <Grid Margin="24,0,16,0">
                                     <StackPanel x:Name="BootStat" Orientation="Horizontal" HorizontalAlignment="Left" VerticalAlignment="Center">
                                         <Path Data="{StaticResource LayersIcon}" Style="{StaticResource Line}" Stroke="{DynamicResource Sub}" StrokeThickness="1.5" Width="18" Height="18" Margin="0,0,9,0"/>
@@ -118,7 +117,10 @@
                         </Grid>
                     </Border>
                     <Grid Grid.Row="1" x:Name="ChoiceHeading" Margin="0,24,0,14">
-                        <TextBlock Text="选择启动模式" Style="{StaticResource H2}"/>
+                        <StackPanel Orientation="Horizontal" VerticalAlignment="Center">
+                            <Path x:Name="SectionMark" Stretch="Uniform" Fill="{DynamicResource Accent}" Margin="0,0,9,0" Height="16"/>
+                            <TextBlock Text="切换模式" Style="{StaticResource H2}"/>
+                        </StackPanel>
                         <StackPanel Orientation="Horizontal" HorizontalAlignment="Right" VerticalAlignment="Center">
                             <Path Data="{StaticResource InfoIcon}" Style="{StaticResource Line}" Stroke="{DynamicResource Muted}" Width="15" Height="15" StrokeThickness="1.45" Margin="0,0,6,0"/>
                             <TextBlock x:Name="ChoiceHelp" Style="{StaticResource MutedText}" Text="切换后需重启电脑"/>
@@ -126,38 +128,38 @@
                     </Grid>
                     <Grid Grid.Row="2" x:Name="Choices" Height="110">
                         <Grid.ColumnDefinitions><ColumnDefinition/><ColumnDefinition Width="16"/><ColumnDefinition/></Grid.ColumnDefinitions>
-                        <Button x:Name="GameChoice" Style="{StaticResource Choice}" AutomationProperties.Name="三角洲模式，不启动 Hyper-V">
+                        <Button x:Name="GameChoice" Tag="Game" Style="{StaticResource Choice}" AutomationProperties.Name="三角洲模式，不启动 Hyper-V">
                             <Grid>
                                 <Grid.ColumnDefinitions><ColumnDefinition Width="Auto"/><ColumnDefinition/><ColumnDefinition Width="Auto"/></Grid.ColumnDefinitions>
-                                <Border x:Name="GameLabel" Background="{DynamicResource GameTint}" Width="54" Height="54" CornerRadius="15">
+                                <Border x:Name="GameLabel" Background="{DynamicResource GameTint}" Width="54" Height="54" CornerRadius="{DynamicResource IconRadius}">
                                     <Path Data="{StaticResource GameIcon}" Width="32" Height="28" Stretch="Uniform" Fill="{DynamicResource Game}" VerticalAlignment="Center"/>
                                 </Border>
                                 <StackPanel Grid.Column="1" VerticalAlignment="Center" Margin="15,0,0,0">
                                     <TextBlock Text="三角洲模式" FontWeight="SemiBold" FontSize="18"/>
                                     <TextBlock Text="不启动 Hyper-V" Style="{StaticResource MutedText}" Margin="0,5,0,0"/>
                                 </StackPanel>
-                                <Border x:Name="GameIndicator" Grid.Column="2" Height="25" Width="25" CornerRadius="13" VerticalAlignment="Center">
+                                <Border x:Name="GameIndicator" Grid.Column="2" Height="25" Width="25" CornerRadius="{DynamicResource BadgeRadius}" VerticalAlignment="Center">
                                     <Path x:Name="GameMark" Style="{StaticResource Line}" Width="16" Height="16" Data="{StaticResource ArrowIcon}"/>
                                 </Border>
                             </Grid>
                         </Button>
-                        <Button x:Name="DockerChoice" Grid.Column="2" Style="{StaticResource Choice}" AutomationProperties.Name="Docker 模式，自动启动 Hyper-V">
+                        <Button x:Name="DockerChoice" Tag="Docker" Grid.Column="2" Style="{StaticResource Choice}" AutomationProperties.Name="Docker 模式，自动启动 Hyper-V">
                             <Grid>
                                 <Grid.ColumnDefinitions><ColumnDefinition Width="Auto"/><ColumnDefinition/><ColumnDefinition Width="Auto"/></Grid.ColumnDefinitions>
-                                <Border x:Name="DockerLabel" Background="{DynamicResource DockerTint}" Width="54" Height="54" CornerRadius="15">
+                                <Border x:Name="DockerLabel" Background="{DynamicResource DockerTint}" Width="54" Height="54" CornerRadius="{DynamicResource IconRadius}">
                                     <Path Data="{StaticResource DockerIcon}" Width="33" Height="28" Stretch="Uniform" Fill="{DynamicResource Docker}" VerticalAlignment="Center"/>
                                 </Border>
                                 <StackPanel Grid.Column="1" VerticalAlignment="Center" Margin="15,0,0,0">
                                     <TextBlock Text="Docker 模式" FontWeight="SemiBold" FontSize="18"/>
                                     <TextBlock Text="自动启动 Hyper-V" Style="{StaticResource MutedText}" Margin="0,5,0,0"/>
                                 </StackPanel>
-                                <Border x:Name="DockerIndicator" Grid.Column="2" Height="25" Width="25" CornerRadius="13" VerticalAlignment="Center">
+                                <Border x:Name="DockerIndicator" Grid.Column="2" Height="25" Width="25" CornerRadius="{DynamicResource BadgeRadius}" VerticalAlignment="Center">
                                     <Path x:Name="DockerMark" Style="{StaticResource Line}" Width="16" Height="16" Data="{StaticResource ArrowIcon}"/>
                                 </Border>
                             </Grid>
                         </Button>
                     </Grid>
-                    <Border Grid.Row="3" x:Name="Notice" Margin="0,14,0,0" Visibility="Collapsed" CornerRadius="11" Background="{DynamicResource WarnTint}" Padding="16,9,10,9">
+                    <Border Grid.Row="3" x:Name="Notice" Margin="0,14,0,0" Visibility="Collapsed" CornerRadius="{DynamicResource ButtonRadius}" Background="{DynamicResource WarnTint}" Padding="16,9,10,9">
                         <Grid>
                             <Grid.ColumnDefinitions><ColumnDefinition Width="Auto"/><ColumnDefinition/><ColumnDefinition Width="Auto"/></Grid.ColumnDefinitions>
                             <Path x:Name="NoticeIcon" Data="{StaticResource InfoIcon}" Style="{StaticResource Line}" Stroke="{DynamicResource Warn}" Margin="0,0,10,0"/>
@@ -166,98 +168,8 @@
                         </Grid>
                     </Border>
                 </Grid>
-                <Grid x:Name="Diag" Visibility="Collapsed">
-                    <Grid.RowDefinitions><RowDefinition Height="Auto"/><RowDefinition/></Grid.RowDefinitions>
-                    <Grid Margin="0,0,0,16">
-                        <TextBlock Text="系统检测" Style="{StaticResource H2}" FontSize="22"/>
-                        <StackPanel Orientation="Horizontal" HorizontalAlignment="Right">
-                            <Button x:Name="CopyReport" Style="{StaticResource Ghost}" Margin="0,0,10,0">
-                                <StackPanel Orientation="Horizontal">
-                                    <Path Style="{StaticResource Line}" Data="{StaticResource CopyIcon}" Width="14" Height="14" StrokeThickness="1.5" Margin="0,0,7,0"/>
-                                    <TextBlock Text="复制报告"/>
-                                </StackPanel>
-                            </Button>
-                            <Button x:Name="RetryDiag" Content="重新检测"/>
-                        </StackPanel>
-                    </Grid>
-                    <ScrollViewer Grid.Row="1" x:Name="DiagScroll" VerticalScrollBarVisibility="Auto" HorizontalScrollBarVisibility="Disabled" CanContentScroll="False" PanningMode="VerticalOnly">
-                        <Grid>
-                            <Grid.ColumnDefinitions><ColumnDefinition/><ColumnDefinition Width="16"/><ColumnDefinition/></Grid.ColumnDefinitions>
-                            <Border Style="{StaticResource PanelStyle}" Padding="20,14">
-                                <StackPanel>
-                                    <StackPanel Orientation="Horizontal" Margin="0,0,0,7">
-                                        <Path Style="{StaticResource Line}" Width="20" Height="20" Data="{StaticResource ChipIcon}" Stroke="{DynamicResource Docker}" Margin="0,0,10,0"/>
-                                        <TextBlock Text="CPU 与虚拟化" Style="{StaticResource H2}" FontSize="16"/>
-                                    </StackPanel>
-                                    <TextBlock x:Name="CpuName" Text="正在读取处理器信息…" Style="{StaticResource Value}" FontFamily="{StaticResource StrongFont}" Margin="0,0,0,6"/>
-                                    <StackPanel x:Name="CpuFields"/>
-                                    <Border Height="1" Background="{DynamicResource Edge}" Margin="0,7"/>
-                                    <Grid Margin="0,0,0,5">
-                                        <TextBlock Text="Windows 功能" Style="{StaticResource H2}" FontSize="15"/>
-                                        <TextBlock x:Name="CacheText" Style="{StaticResource MutedText}" HorizontalAlignment="Right" FontSize="12"/>
-                                    </Grid>
-                                    <StackPanel x:Name="FeatureFields"/>
-                                    <TextBlock x:Name="CpuHint" Style="{StaticResource MutedText}" Margin="0,6,0,0" TextWrapping="Wrap" LineHeight="20"/>
-                                </StackPanel>
-                            </Border>
-                            <Border Grid.Column="2" Style="{StaticResource PanelStyle}" Padding="18,14">
-                                <Grid>
-                                    <Grid.RowDefinitions><RowDefinition Height="Auto"/><RowDefinition Height="Auto"/><RowDefinition Height="*"/><RowDefinition Height="Auto"/></Grid.RowDefinitions>
-                                    <Border BorderBrush="{DynamicResource Edge}" BorderThickness="0,0,0,1" Padding="0,0,0,11" Margin="0,0,0,10">
-                                        <Grid>
-                                            <StackPanel Orientation="Horizontal" HorizontalAlignment="Left" ToolTip="根据 Docker Desktop 进程判断。">
-                                                <Path Data="{StaticResource DockerIcon}" Fill="{DynamicResource Docker}" Stretch="Uniform" Width="20" Height="17" Margin="0,0,6,0"/>
-                                                <TextBlock Text="Docker" Style="{StaticResource MutedText}"/>
-                                                <TextBlock x:Name="DockerState" Text="—" FontSize="13" FontWeight="SemiBold" Margin="8,0,0,0" VerticalAlignment="Center"/>
-                                            </StackPanel>
-                                            <Border Height="15" Width="1" HorizontalAlignment="Center" Background="{DynamicResource Edge}"/>
-                                            <StackPanel Orientation="Horizontal" HorizontalAlignment="Right" ToolTip="根据 vmmemWSL 进程判断，通用 vmmem 进程仅标记为待确认。">
-                                                <Path Data="{StaticResource TerminalIcon}" Style="{StaticResource Line}" Stroke="{DynamicResource Sub}" StrokeThickness="1.5" Width="17" Height="16" Margin="0,0,6,0"/>
-                                                <TextBlock Text="WSL 2" Style="{StaticResource MutedText}"/>
-                                                <TextBlock x:Name="WslState" Text="—" FontSize="13" FontWeight="SemiBold" Margin="8,0,0,0" VerticalAlignment="Center"/>
-                                            </StackPanel>
-                                        </Grid>
-                                    </Border>
-                                    <Grid Grid.Row="1" Margin="0,0,0,8">
-                                        <StackPanel Orientation="Horizontal">
-                                            <Path Style="{StaticResource Line}" Width="18" Height="20" Data="{StaticResource ShieldIcon}" Stroke="{DynamicResource Game}" Margin="0,0,10,0"/>
-                                            <TextBlock Text="ACE 反作弊" Style="{StaticResource H2}" FontSize="16"/>
-                                        </StackPanel>
-                                        <Border Style="{StaticResource Badge}" HorizontalAlignment="Right" ToolTip="这里显示 ACE 服务和进程状态。游戏退出后，部分驱动仍可能运行。">
-                                            <TextBlock x:Name="AceState" Text="检测中" FontSize="12"/>
-                                        </Border>
-                                    </Grid>
-                                    <StackPanel Grid.Row="2" x:Name="AceFields"/>
-                                    <StackPanel Grid.Row="3" Orientation="Horizontal" Margin="0,9,0,0">
-                                        <Button x:Name="OpenAce" Padding="12,8">
-                                            <StackPanel Orientation="Horizontal">
-                                                <Path Data="{StaticResource FolderIcon}" Style="{StaticResource Line}" Width="15" Height="15" StrokeThickness="1.45" Margin="0,0,7,0"/>
-                                                <TextBlock Text="打开目录"/>
-                                            </StackPanel>
-                                        </Button>
-                                        <Button x:Name="AceHelp" Content="更新与修复指引" Style="{StaticResource Ghost}" Margin="8,0,0,0"/>
-                                    </StackPanel>
-                                </Grid>
-                            </Border>
-                        </Grid>
-                    </ScrollViewer>
-                </Grid>
-                <Grid x:Name="Logs" Visibility="Collapsed">
-                    <Grid.RowDefinitions><RowDefinition Height="Auto"/><RowDefinition Height="Auto"/><RowDefinition/></Grid.RowDefinitions>
-                    <Grid Margin="0,0,0,15">
-                        <TextBlock Text="操作日志" Style="{StaticResource H2}" FontSize="22"/>
-                        <StackPanel Orientation="Horizontal" HorizontalAlignment="Right">
-                            <Button x:Name="ClearLog" Content="清空本次日志" Style="{StaticResource Ghost}" Margin="0,0,10,0"/>
-                            <Button x:Name="CopyLog" Content="复制日志"/>
-                        </StackPanel>
-                    </Grid>
-                    <TextBlock x:Name="LastChangeText" Grid.Row="1" Style="{StaticResource MutedText}" Margin="0,0,0,16"/>
-                    <Border Grid.Row="2" Style="{StaticResource PanelStyle}" Padding="12,9">
-                        <ScrollViewer x:Name="LogScroll" VerticalScrollBarVisibility="Auto" HorizontalScrollBarVisibility="Disabled" PanningMode="VerticalOnly">
-                            <StackPanel x:Name="LogItems"/>
-                        </ScrollViewer>
-                    </Border>
-                </Grid>
+                <Grid x:Name="Diag" Visibility="Collapsed"/>
+                <Grid x:Name="Logs" Visibility="Collapsed"/>
             </Grid>
             <Border Grid.Row="2" BorderBrush="{DynamicResource Edge}" BorderThickness="0,1,0,0" Background="{DynamicResource TopBar}">
                 <Grid Margin="28,0,18,0">
@@ -265,7 +177,7 @@
                         <Path x:Name="RoleIcon" Style="{StaticResource Line}" Data="{StaticResource ShieldIcon}" Width="15" Height="17" Stroke="{DynamicResource Muted}" StrokeThickness="1.55" Margin="0,0,7,0"/>
                         <TextBlock x:Name="Role" Style="{StaticResource MutedText}" Text="管理员权限"/>
                         <Border Width="1" Height="13" Background="{DynamicResource Edge}" Margin="14,0"/>
-                        <TextBlock Text="v2.2.0" FontFamily="{StaticResource MonoFont}" Style="{StaticResource MutedText}" FontSize="12"/>
+                        <TextBlock x:Name="BuildLabel" FontFamily="{StaticResource MonoFont}" Style="{StaticResource MutedText}" FontSize="12"/>
                     </StackPanel>
                     <StackPanel Orientation="Horizontal" HorizontalAlignment="Right" VerticalAlignment="Center">
                         <TextBlock x:Name="Updated" Style="{StaticResource MutedText}" Margin="0,0,9,0" Text="正在读取系统状态…" FontSize="12"/>
@@ -287,40 +199,6 @@
             <TextBlock x:Name="ToastMessage" Foreground="{DynamicResource ToastText}" FontSize="14" TextWrapping="Wrap"/>
         </Border>
         <!-- Every write and restart goes through a keyboard-accessible, cancellable prompt. -->
-        <Grid x:Name="Overlay" Visibility="Collapsed" Background="#A1080D15" KeyboardNavigation.TabNavigation="Cycle" WindowChrome.IsHitTestVisibleInChrome="True">
-            <Border x:Name="Dialog" Width="454" Margin="14" VerticalAlignment="Center" HorizontalAlignment="Center" MaxHeight="{Binding ActualHeight, ElementName=Scene}"
-                    Style="{StaticResource PanelStyle}" Background="{DynamicResource Modal}" CornerRadius="20">
-                <ScrollViewer VerticalScrollBarVisibility="Auto" HorizontalScrollBarVisibility="Disabled">
-                    <StackPanel Margin="26,24,26,24">
-                        <Grid>
-                            <Border x:Name="DialogIconBox" Width="48" Height="48" HorizontalAlignment="Left" Background="{DynamicResource GameTint}" CornerRadius="14">
-                                <Path x:Name="DialogIcon" Data="{StaticResource GameIcon}" Style="{StaticResource Line}" Width="27" Height="24" StrokeThickness="2"/>
-                            </Border>
-                            <Button x:Name="DialogClose" Style="{StaticResource Ghost}" HorizontalAlignment="Right" VerticalAlignment="Top" Width="32" Height="32" Padding="0" AutomationProperties.Name="关闭提示">
-                                <Path Style="{StaticResource Line}" Data="M1 1 L11 11 M1 11 L11 1" Width="12" Height="12" StrokeThickness="1.35"/>
-                            </Button>
-                        </Grid>
-                        <TextBlock x:Name="DialogTitle" FontWeight="SemiBold" FontSize="21" Margin="0,16,0,9" TextWrapping="Wrap"/>
-                        <TextBlock x:Name="DialogBody" Foreground="{DynamicResource Sub}" TextWrapping="Wrap" LineHeight="23" FontSize="14"/>
-                        <Border x:Name="Caution" CornerRadius="10" Padding="13,11" Background="{DynamicResource WarnTint}" Margin="0,15,0,0">
-                            <Grid>
-                                <Grid.ColumnDefinitions><ColumnDefinition Width="Auto"/><ColumnDefinition/></Grid.ColumnDefinitions>
-                                <Path Data="{StaticResource WarnIcon}" Style="{StaticResource Line}" Width="16" Height="16" StrokeThickness="1.55" Stroke="{DynamicResource Warn}" Margin="0,2,9,0" VerticalAlignment="Top"/>
-                                <TextBlock x:Name="CautionText" Grid.Column="1" TextWrapping="Wrap" LineHeight="21" Foreground="{DynamicResource Warn}" FontSize="13"/>
-                            </Grid>
-                        </Border>
-                        <Border x:Name="DelayTrack" Visibility="Collapsed" Margin="0,20,0,0" CornerRadius="3" Height="6" Background="{DynamicResource Control}">
-                            <Border x:Name="DelayBar" Background="{DynamicResource Accent}" CornerRadius="3" RenderTransformOrigin="0,0.5">
-                                <Border.RenderTransform><ScaleTransform x:Name="DelayProgress"/></Border.RenderTransform>
-                            </Border>
-                        </Border>
-                        <StackPanel Orientation="Horizontal" Margin="0,24,0,0" HorizontalAlignment="Right">
-                            <Button x:Name="CancelButton" Content="取消" Padding="20,9" MinWidth="88"/>
-                            <Button x:Name="ConfirmButton" Margin="10,0,0,0" Style="{StaticResource Primary}" MinWidth="118" Content="确认切换"/>
-                        </StackPanel>
-                    </StackPanel>
-                </ScrollViewer>
-            </Border>
-        </Grid>
+        <Grid x:Name="Overlay" Visibility="Collapsed" Background="#A1080D15" KeyboardNavigation.TabNavigation="Cycle" WindowChrome.IsHitTestVisibleInChrome="True"/>
     </Grid>
 </Window>

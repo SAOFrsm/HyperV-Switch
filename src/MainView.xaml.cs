@@ -36,6 +36,7 @@ namespace HyperSwitch
             this.host = host;
             this.files = files;
             InitializeComponent();
+            StyleEdition();
             tabs = new[] { NavHome, NavDiag, NavLog };
             pages = new[] { Home, Diag, Logs };
             var area = SystemParameters.WorkArea;
@@ -55,13 +56,13 @@ namespace HyperSwitch
             ThemeButton.Click += (s, e) =>
             {
                 ApplyTheme(!dark);
-                if (!files.Write("theme.txt", dark ? "dark" : "light")) Toast("主题已切换，无法保存偏好。");
+                if (!files.Write(Edition.Preference, dark ? "dark" : "light")) Toast("主题已切换，无法保存偏好。");
                 Log(dark ? "已切换为深色主题。" : "已切换为浅色主题。");
             };
             toastTimer.Tick += (s, e) => { toastTimer.Stop(); ToastPanel.Visibility = Visibility.Collapsed; };
             ConfigureActions();
-            ConfigureDetails();
-            Hero.MouseEnter += (s, e) => { if (artClock.ElapsedMilliseconds >= 7000) AnimateArt(); };
+            ViewRuntime.Click += (s, e) => SelectPage(1);
+            Hero.MouseEnter += (s, e) => { if (artClock.ElapsedMilliseconds >= 5000) AnimateArt(); };
             PreviewKeyDown += HandleKeys;
             StateChanged += (s, e) => UpdateWindowState();
             SourceInitialized += (s, e) => ApplyChrome();
@@ -69,26 +70,27 @@ namespace HyperSwitch
             Closing += OnClosing;
             Closed += (s, e) =>
             {
-                closed = true; toastTimer.Stop(); StopCountdown(); StopActivity();
+                closed = true; EndOpening(); toastTimer.Stop(); StopCountdown(); StopActivity();
                 if (art != null) art.Stop();
             };
             Loaded += async (s, e) =>
             {
-                if (shown) return;
-                shown = true;
                 await BeginSession(initialStatus);
             };
             Role.Text = host.CanWrite ? "管理员权限" : "只读模式";
             Role.ToolTip = host.CanWrite ? "已获得管理员权限" : "只读模式不会改动启动设置";
             ApplyTheme(files.IsDark());
             ArrangeWindow(Width, Height);
-            RenderLastChange();
         }
 
         internal async Task BeginSession(Task<Snapshot> initialStatus = null)
         {
+            if (shown || closed) return;
+            shown = true;
             Log(host.CanWrite ? "已以管理员身份打开。" : "已进入只读模式。");
-            await ReadMain(initialStatus);
+            var read = ReadMain(initialStatus);
+            StartOpening();
+            await read;
         }
 
         void ApplyChrome()
@@ -113,6 +115,7 @@ namespace HyperSwitch
             MaxIcon.Data = Geometry.Parse(max ? "M1 4 H9 V12 H1Z M4 4 V1 H12 V9 H9" : "M1 1 H11 V11 H1Z");
             if (WindowState == WindowState.Minimized)
             {
+                EndOpening();
                 if (art != null) art.Stop();
                 StopActivity();
             }
@@ -142,9 +145,9 @@ namespace HyperSwitch
             Home.Margin = new Thickness(0, vertical, 0, vertical);
             var pageInset = Math.Min(18, vertical);
             Diag.Margin = Logs.Margin = new Thickness(0, pageInset, 0, pageInset);
-            StatusRow.Height = new GridLength(tiny ? 44 : low ? 54 : 66);
+            StatusRow.Height = new GridLength(tiny ? 44 : low ? 50 : 56);
             HeroCopy.Margin = new Thickness(compact ? 22 : 31, 0, 0, 0);
-            RuntimeTitle.FontSize = tiny ? 25 : Math.Min(low || compact ? 30 : 36, (width - 2 * horizontal) * .05);
+            RuntimeTitle.FontSize = tiny ? 25 : Math.Min(low || compact ? 30 : 38, (width - 2 * horizontal) * .051);
             ModeLine.Margin = tiny ? new Thickness(0, 0, 0, 1) : new Thickness(0, 6, 0, 7);
             ModeGlyph.Width = RuntimeTitle.FontSize * 1.08;
             ModeGlyph.Height = RuntimeTitle.FontSize;
@@ -159,7 +162,8 @@ namespace HyperSwitch
             Notice.Margin = new Thickness(0, tiny ? 8 : 13, 0, 0);
             Notice.Padding = new Thickness(14, tiny ? 4 : 8, 10, tiny ? 4 : 8);
             Home.RowDefinitions[0].MinHeight = tiny ? 127 : 151;
-            Dialog.MaxHeight = Math.Max(240, height - 36);
+            promptHeight = Math.Max(240, height - 36);
+            if (Dialog != null) Dialog.MaxHeight = promptHeight;
         }
 
         void HandleKeys(object sender, KeyEventArgs e)
@@ -192,6 +196,9 @@ namespace HyperSwitch
         internal void SelectPage(int index)
         {
             if (page == index || Overlay.Visibility == Visibility.Visible) return;
+            EndOpening();
+            if (index == 1) EnsureDiagnostics();
+            if (index == 2) EnsureHistory();
             pages[page].Visibility = Visibility.Collapsed;
             page = index;
             pages[page].Visibility = Visibility.Visible;
@@ -206,6 +213,7 @@ namespace HyperSwitch
 
         internal void ApplyTheme(bool night)
         {
+            EndOpening();
             dark = night;
             Theme.Apply(Resources, dark);
             ThemeIcon.Data = (Geometry)FindResource(dark ? "SunIcon" : "MoonIcon");
@@ -223,15 +231,18 @@ namespace HyperSwitch
             bool game = emblem == BootKind.Off, unknown = emblem == BootKind.Unknown;
             int index = (dark ? 3 : 0) + (unknown ? 2 : game ? 1 : 0);
             if (art != null && art == illustrations[index]) return;
-            bool changing = art != null && art.Emblem != emblem;
+            bool hadArt = art != null;
+            bool changing = hadArt && art.Emblem != emblem;
             if (art != null) art.Stop();
             Artwork.Children.Clear();
             ModeGlyph.Data = unknown ? null : (Geometry)FindResource(game ? "GameIcon" : "DockerIcon");
             ModeGlyph.Visibility = unknown ? Visibility.Collapsed : Visibility.Visible;
             art = illustrations[index] ?? (illustrations[index] = new Illustration(dark, emblem, ModeGlyph.Data));
             Artwork.Opacity = unknown ? .65 : 1;
-            Artwork.Children.Add(art.Element);
-            if (shown || changing) AnimateArt(changing && !unknown);
+            Artwork.Children.Add(art);
+            if (shown) AnimateArt(changing && !unknown);
+            if (hadArt && shown && Motion.Enabled && page == 0 && WindowState != WindowState.Minimized)
+                art.BeginAnimation(OpacityProperty, Motion.Tween(.65, 1, 240));
         }
 
         void AnimateArt(bool changing = false)
@@ -250,14 +261,15 @@ namespace HyperSwitch
             bool game = emblem == BootKind.Off;
             var kind = status == null ? BootKind.Unknown : status.Boot.Kind;
             Resources["Active"] = Resources[emblem == BootKind.Unknown ? "Sub" : game ? "Game" : "Docker"];
-            Hero.Background = Theme.Hero(dark, game);
+            Hero.Background = BrushOf("Panel");
             if (status != null)
             {
                 ShowArt(emblem);
+                Kicker.Text = status.NeedsRestart ? "下次启动模式" : status.HasTarget ? "当前启动模式" : "当前启动设置";
                 RuntimeTitle.Text = status.Boot.Known ? status.ModeLabel : "模式未知";
                 RuntimeTitle.ToolTip = status.Boot.Error ?? "按当前 Windows 启动项中的 hypervisorlaunchtype 显示。";
                 RuntimeCaption.Text = status.StartLabel;
-                AutomationProperties.SetName(Artwork, "当前模式 " + status.ModeLabel);
+                AutomationProperties.SetName(Artwork, Kicker.Text + " " + status.ModeLabel);
                 bool warning = status.NeedsRestart || !status.Boot.Known;
                 var color = warning ? "Warn" : game ? "Game" : "Docker";
                 PhasePill.Visibility = Visibility.Visible;
@@ -273,9 +285,15 @@ namespace HyperSwitch
                 RenderNotice();
             }
             bool explicitChoice = kind == BootKind.Auto || kind == BootKind.Off;
+            var previous = selectedChoice;
             selectedChoice = !explicitChoice ? null : kind == BootKind.Auto ? DockerChoice : GameChoice;
             PaintChoice(GameChoice, GameMark, GameIndicator, "Game");
             PaintChoice(DockerChoice, DockerMark, DockerIndicator, "Docker");
+            if (previous != null && previous != selectedChoice && page == 0 && WindowState != WindowState.Minimized)
+            {
+                SignalChoice(selectedChoice);
+                if (Notice.Visibility == Visibility.Visible) Motion.Reveal(Notice, 6, 190);
+            }
             SyncControls();
         }
 
@@ -350,8 +368,11 @@ namespace HyperSwitch
             DockerChoice.IsEnabled = canSwitch && DockerChoice != selectedChoice;
             NoticeAction.IsEnabled = !lockMain;
             Refresh.IsEnabled = !lockMain && !inspecting;
-            RetryDiag.IsEnabled = !inspecting && !lockMain;
-            CopyReport.IsEnabled = inspected && !inspecting && status != null;
+            if (RetryDiag != null)
+            {
+                RetryDiag.IsEnabled = !inspecting && !lockMain;
+                CopyReport.IsEnabled = inspected && !inspecting && status != null;
+            }
             if (lockMain || inspecting) StartActivity(); else StopActivity();
             Updated.Text = writing ? "正在核对启动配置…" : loading ? "正在读取启动项…" : inspecting ? "正在检测系统…"
                 : status == null ? "等待刷新" : "更新于 " + status.Captured.ToString("HH:mm:ss");
@@ -360,6 +381,7 @@ namespace HyperSwitch
         async Task RefreshAll()
         {
             if (loading || writing || inspecting) return;
+            EndOpening();
             AnimateArt();
             if (page == 1) await Task.WhenAll(ReadMain(), ReadDetails(true));
             else await ReadMain();
@@ -371,7 +393,6 @@ namespace HyperSwitch
             loading = true;
             SyncControls();
             var watch = Stopwatch.StartNew();
-            bool first = status == null;
             try
             {
                 var next = await (initialStatus ?? host.ReadStatus());
@@ -394,11 +415,6 @@ namespace HyperSwitch
                 {
                     RenderStatus();
                     if (inspected || inspecting) RenderDetails();
-                    if (first)
-                    {
-                        Motion.Reveal(HeroCopy, 5);
-                        if (!shown) AnimateArt();
-                    }
                 }
             }
         }

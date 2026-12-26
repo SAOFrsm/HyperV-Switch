@@ -16,21 +16,18 @@ namespace HyperSwitch
         CpuReport cpu;
         AceReport ace;
         FeatureReport features;
-        readonly List<string> entries = new List<string>();
+        sealed class Entry
+        {
+            internal string Time, Message;
+            internal bool Warning;
+            public override string ToString() { return "[" + Time + "] " + Message; }
+        }
+        readonly List<Entry> entries = new List<Entry>(16);
 
         void ConfigureDetails()
         {
-            ViewRuntime.Click += (s, e) => SelectPage(1);
             RetryDiag.Click += async (s, e) => await RefreshAll();
             CopyReport.Click += (s, e) => Copy(Diagnostics.Format(status, runtime, cpu, features, ace));
-            CopyLog.Click += (s, e) => Copy(String.Join(Environment.NewLine, entries));
-            ClearLog.Click += (s, e) =>
-            {
-                entries.Clear();
-                LogItems.Children.Clear();
-                UpdateLogButtons();
-                Toast("本次日志已清空");
-            };
             OpenAce.Click += (s, e) =>
             {
                 try { host.OpenAce(); }
@@ -43,6 +40,21 @@ namespace HyperSwitch
             };
         }
 
+        void ConfigureLog()
+        {
+            CopyLog.Click += (s, e) => Copy(String.Join(Environment.NewLine, entries));
+            ClearLog.Click += (s, e) =>
+            {
+                entries.Clear();
+                LogItems.Children.Clear();
+                UpdateLogButtons();
+                Toast("本次日志已清空");
+            };
+            RenderLastChange();
+            for (int i = entries.Count - 1; i >= 0; i--) AddRow(entries[i]);
+            UpdateLogButtons();
+        }
+
         void Copy(string text)
         {
             try { Clipboard.SetText(text); Toast("已复制到剪贴板"); }
@@ -51,6 +63,7 @@ namespace HyperSwitch
 
         void RenderLastChange()
         {
+            if (LastChangeText == null) return;
             BootKind kind;
             DateTime? stamp = files.LastChange(out kind);
             LastChangeText.Text = stamp.HasValue ?
@@ -72,28 +85,31 @@ namespace HyperSwitch
         void Log(string message, bool warning = false)
         {
             if (String.IsNullOrEmpty(message) || closed) return;
-            string time = DateTime.Now.ToString("HH:mm:ss");
-            if (entries.Count == 0) LogItems.Children.Clear();
+            var entry = new Entry { Time = DateTime.Now.ToString("HH:mm:ss"), Message = message, Warning = warning };
+            entries.Insert(0, entry);
+            if (entries.Count > 100) entries.RemoveAt(100);
+            if (LogItems == null) return;
+            if (entries.Count == 1) LogItems.Children.Clear();
+            AddRow(entry);
+            if (LogItems.Children.Count > 100) LogItems.Children.RemoveAt(100);
+            UpdateLogButtons();
+            if (page == 2) LogScroll.ScrollToHome();
+        }
+
+        void AddRow(Entry entry)
+        {
             var row = new Grid { Margin = new Thickness(8, 11, 8, 11) };
             row.ColumnDefinitions.Add(new ColumnDefinition { Width = new GridLength(90) });
             row.ColumnDefinitions.Add(new ColumnDefinition());
-            var stamp = new TextBlock { Text = time, FontSize = 13, FontFamily = (FontFamily)FindResource("MonoFont"),
+            var stamp = new TextBlock { Text = entry.Time, FontSize = 13, FontFamily = (FontFamily)FindResource("MonoFont"),
                 Margin = new Thickness(0, 3, 0, 0) };
             stamp.SetResourceReference(TextBlock.ForegroundProperty, "Muted");
-            var line = new TextBlock { Text = message, TextWrapping = TextWrapping.Wrap, LineHeight = 21 };
-            line.SetResourceReference(TextBlock.ForegroundProperty, warning ? "Warn" : "Text");
+            var line = new TextBlock { Text = entry.Message, TextWrapping = TextWrapping.Wrap, LineHeight = 21 };
+            line.SetResourceReference(TextBlock.ForegroundProperty, entry.Warning ? "Warn" : "Text");
             Grid.SetColumn(line, 1);
             row.Children.Add(stamp);
             row.Children.Add(line);
             LogItems.Children.Insert(0, row);
-            entries.Insert(0, "[" + time + "] " + message);
-            if (entries.Count > 100)
-            {
-                entries.RemoveAt(100);
-                LogItems.Children.RemoveAt(100);
-            }
-            UpdateLogButtons();
-            if (page == 2) LogScroll.ScrollToHome();
         }
 
         async void RequestDetails()
@@ -104,6 +120,7 @@ namespace HyperSwitch
         internal async Task ReadDetails(bool refresh)
         {
             if (inspecting || closed || (inspected && !refresh)) return;
+            EnsureDiagnostics();
             inspecting = true;
             runtime = null; cpu = null; ace = null; features = null;
             SyncControls();

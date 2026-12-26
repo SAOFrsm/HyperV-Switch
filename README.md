@@ -1,19 +1,21 @@
-# HyperV-Switch 2.2
+# HyperV-Switch v2.3.1 · 三角洲战术版
 
-在三角洲行动和 Docker Desktop / WSL 2 之间切换 Hyper-V 启动设置。**模式只看当前 Windows 启动项的 `hypervisorlaunchtype`。** 设为 `Off` 显示绿色三角洲芯片，设为 `Auto` 显示蓝色 Docker 鲸鱼芯片。
+在三角洲行动和 Docker Desktop / WSL 2 之间切换 Hyper-V 启动设置。**模式只看当前 Windows 启动项的 `hypervisorlaunchtype`。** 核实为 `Off` 时，雷达中心显示绿色三角洲图标。核实为 `Auto` 时，显示蓝色 Docker 鲸鱼图标。
 
-[下载 Windows EXE](https://github.com/SAOFrsm/HyperV-Switch/releases/download/v2.2.0/HyperV-Switch.exe) · [单文件 CMD](https://github.com/SAOFrsm/HyperV-Switch/releases/download/v2.2.0/HyperV-Switch-Single.cmd) · [文件校验值](SHA256SUMS.txt) · [查看动画演示](docs/preview.gif)
+[下载 Windows EXE](https://github.com/SAOFrsm/HyperV-Switch/releases/download/v2.3.1/HyperV-Switch.exe) · [单文件 CMD](https://github.com/SAOFrsm/HyperV-Switch/releases/download/v2.3.1/HyperV-Switch-Single.cmd) · [文件校验值](SHA256SUMS.txt) · [查看开场动画](docs/preview.gif)
 
 适用于 Windows 10 / 11 x64，需 .NET Framework 4.8。推荐直接双击 [HyperV-Switch.exe](HyperV-Switch.exe)。EXE 可单独复制，启动时不依赖 PowerShell，也无需另装 .NET SDK。
 
-![三角洲模式，Hyper-V 启动方式设为关闭](docs/screenshot-game.png)
+v2.3.1 只保留三角洲战术版。打开软件时，战术扫描线扫过地图，锁定框收拢到雷达中心。整段开场动画约 1.5 秒，每次打开只播放一次。启动项在后台读取，核实后即可操作，无需等动画结束。切到其他页面或最小化窗口会停止播放。动画遵循 Windows 界面动画设置。
+
+![三角洲战术版开场动画](docs/preview.gif)
 
 > 截图和动画都使用测试数据，实际状态以你电脑上的检测结果为准。
 
 ## 切换模式
 
 1. 双击 `HyperV-Switch.exe`。按 [Windows 的 BCD 权限要求](https://learn.microsoft.com/en-us/windows-hardware/drivers/devtest/bcdedit--enum)，完整读取启动项需要管理员权限。取消授权会进入只读界面，也可以先用 `-ReadOnly` 打开。
-2. 在「选择启动模式」中点击目标模式，查看影响并点击「确认切换」。程序回读启动项后会收起弹窗，芯片和对勾随已核实的设置更新。
+2. 在「切换模式」中点击目标模式，查看影响并点击「确认切换」。程序写入后会重新读取启动项，核实成功后更新图标和对勾。
 3. 如果出现「待重启」，先保存工作并停止容器和虚拟机。可以自行重启，也可以点「重启电脑」并确认 30 秒倒计时。
 4. 重启后，首页仍按启动项显示模式。需要查看运行中的组件时，点「查看运行状态」或进入「系统检测」。
 
@@ -28,10 +30,14 @@
 
 ## 如何读状态
 
+首页标题为「当前启动模式」时，图标对应当前启动项。修改后如果需要重启，标题会变成「下次启动模式」，提示新设置将在下次启动时应用。
+
+![三角洲模式，Hyper-V 启动方式设为关闭](docs/screenshot-game.png)
+
 | 主界面提示 | 说明 |
 | --- | --- |
 | 已设置 | 当前启动项明确为 `Off` 或 `Auto` |
-| 待重启 | 本次开机后已用切换器改动启动项。模式和芯片立即跟随回读结果更新 |
+| 待重启 | 本次开机后已用切换器改动启动项。模式和图标已更新，重启后生效 |
 | 系统默认 | 当前启动项没有显式指定该参数。可以按需选择模式 |
 | 模式未知 | 无法读取或识别当前启动项，暂停写入。以管理员身份打开或重新读取 |
 
@@ -62,7 +68,7 @@ ACE 检测只读取组件信息、服务、驱动和进程。服务停止时，�
 | F5 | 刷新当前状态，在检测页也会重新查询功能 |
 | Esc | 关闭提示或取消本程序的重启倒计时 |
 
-右上角的太阳或月亮图标切换主题。首次打开沿用 1.4 的主题记录，没有记录时跟随 Windows。动效遵循系统动画偏好，短动画结束或窗口最小化时停止。
+点击右上角的太阳或月亮图标切换深浅主题。程序优先读取 `theme-Delta.txt`，也兼容旧版 `theme.txt`。首次使用且没有偏好记录时默认深色，之后的选择保存到 `theme-Delta.txt`。
 
 ## 命令行
 
@@ -88,10 +94,11 @@ ACE 检测只读取组件信息、服务、驱动和进程。服务停止时，�
 ## 实现与性能
 
 - C# 和 WPF 主程序在创建窗口时异步读取当前 Windows 的 BCD 启动项。首页启动、刷新和切换时不运行 WMI 硬件检测，也不扫描服务或进程。
+- 系统检测页、操作日志页和确认弹窗都在首次打开时创建，后续重复使用。开场动画与启动项读取并行，动画进度不参与模式判断。
 - 写入前重读 BCD，拒绝覆盖已变化的设置。写入加互斥锁并核对返回值和回读结果。回读失败时不进入重启流程。
 - 重启提醒只参考本次开机后由切换器保存的变更记录。记录不用于判断当前模式，也不用于授权写入。
 - 系统检测并行运行，各项独立处理失败。Windows 功能合并成一次 WMI 查询，成功结果仅在同一次开机、6 小时以内复用。手动重新检测会绕过缓存。
-- 窗口保留最近 100 条会话日志。主题、最后操作记录、功能缓存和异常日志位于 `%LOCALAPPDATA%\HyperV-Switch`，分别是 `theme.txt`、`last-state.txt`、`features-v2.txt` 和 `error.log`。
+- 窗口保留最近 100 条会话日志。主题、最后操作记录、功能缓存和异常日志位于 `%LOCALAPPDATA%\HyperV-Switch`，分别是 `theme-Delta.txt`、`last-state.txt`、`features-v2.txt` 和 `error.log`。
 
 ## 从源码构建
 
@@ -108,7 +115,10 @@ ACE 检测只读取组件信息、服务、驱动和进程。服务停止时，�
 | [src/Boot.cs](src/Boot.cs) | 启动项解析、模式判定、写入核对 |
 | [src/WindowsHost.cs](src/WindowsHost.cs) | Windows 命令、权限、超时与查询调度 |
 | [src/Diagnostics.cs](src/Diagnostics.cs) | ACE、CPU、Windows 功能和报告 |
-| [src/MainView.xaml](src/MainView.xaml) | 窗口布局、模式与确认界面 |
+| [src/MainView.xaml](src/MainView.xaml) | 窗口布局、启动模式与切换按钮 |
+| [src/MainView.Panes.cs](src/MainView.Panes.cs) | 按需加载系统检测页、日志页和确认弹窗 |
+| [src/Startup.cs](src/Startup.cs) | 开场动画与播放控制 |
+| [src/Delta.cs](src/Delta.cs) | 战术配色、等高线地图和雷达动效 |
 | [src/Illustration.cs](src/Illustration.cs) | 分层矢量插画与交互动效 |
 | [tests/Tests.cs](tests/Tests.cs) | 模拟读写、并发、倒计时和布局测试 |
 
